@@ -1,0 +1,103 @@
+@font-face {
+  font-family: Raleway CMP;
+  src: url("../assets/fuentes/Raleway-Regular.ttf") format("truetype");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: Raleway CMP;
+  src: url("../assets/fuentes/Raleway-Bold.ttf") format("truetype");
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: Raleway CMP;
+  src: url("../assets/fuentes/Raleway-ExtraBold.ttf") format("truetype");
+  font-style: normal;
+  font-weight: 800;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: light;
+  --cmp-azul: #005499;
+  --cmp-amarillo: #f5a300;
+  --cmp-gris: #808284;
+  --cmp-azul-sala: #23364d;
+  --tinta-fija: #211d16;
+  --texto-inverso: #fff;
+  --fuente-titulos: "Raleway CMP", Helvetica, Arial, sans-serif;
+  --fuente-datos: Helvetica, Arial, sans-serif;
+
+  --cabecera: var(--cmp-azul);
+  --azul-oscuro: var(--cmp-azul-sala);
+  --azul-principal: var(--cmp-azul);
+  --azul-solido: var(--cmp-azul);
+  --azul-hover: #e6f0f8;
+  --superficie: #fff;
+  --gris-fondo: #f8f9fa;
+  --gris-app: #f2f2f2;
+  --gris-lateral: #e8ebee;
+  --gris-borde: #d3d8dd;
+  --borde-control: #798491;
+  --gris-texto: #465768;
+  --texto-secundario: #546577;
+  --texto: var(--cmp-azul-sala);
+  --foco: var(--cmp-azul);
+  --velo-foto: rgb(35 54 77 / 22%);
+  --cortina: rgb(13 23 35 / 62%);
+  --sombra-card: 0 3px 12px rgb(35 54 77 / 8%);
+  --grafico-seleccion: rgba(0, 84, 153, .14);
+
+  --verde-suave: #e3f4ea;
+  --verde-texto: #086139;
+  --amarillo: #eeb900;
+  --naranja: #c44b08;
+  --rojo: #c52328;
+  --normal: #566878;
+  --preventivo-fondo: #fff3ca;
+  --critico-fondo: #fce6d9;
+  --emergencia-fondo: #fce3e4;
+  --preventivo-texto: #725500;
+  --critico-texto: #9b3808;
+  --emergencia-texto: #a21923;
+
+  --topbar-h: 125px;
+  --radio-card: 8px;
+}
+
+:root[data-tema="oscuro"] {
+  color-scheme: dark;
+  --cabecera: #173450;
+  --azul-oscuro: #e2edf7;
+  --azul-principal: #8bc8ff;
+  --azul-solido: #075895;
+  --azul-hover: #223e58;
+  --superficie: #1a2a3a;
+  --gris-fondo: #172535;
+  --gris-app: #101c29;
+  --gris-lateral: #152334;
+  --gris-borde: #3d5267;
+  --borde-control: #778da3;
+  --gris-texto: #c3d0dd;
+  --texto-secundario: #a9bdd1;
+  --texto: #edf3f9;
+  --foco: #a6d4ff;
+  --velo-foto: rgb(13 23 35 / 68%);
+  --sombra-card: 0 3px 12px rgb(0 0 0 / 22%);
+  --grafico-seleccion: rgba(139, 200, 255, .18);
+
+  --verde-suave: #1b3b32;
+  --verde-texto: #90e4b5;
+  --normal: #4c6177;
+  --preventivo-fondo: #433518;
+  --critico-fondo: #472d24;
+  --emergencia-fondo: #47262e;
+  --preventivo-texto: #ffda75;
+  --critico-texto: #ffb68a;
+  --emergencia-texto: #ffa4ad;
+}

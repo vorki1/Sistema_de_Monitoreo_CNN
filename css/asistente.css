@@ -1,0 +1,186 @@
+.asistente {
+  position: fixed;
+  z-index: 1100;
+  right: max(1rem, env(safe-area-inset-right));
+  bottom: max(1rem, env(safe-area-inset-bottom));
+  display: grid;
+  justify-items: end;
+  gap: .75rem;
+  pointer-events: none;
+}
+
+.asistente [hidden] {
+  display: none;
+}
+
+.asistente-abrir,
+.asistente-panel {
+  pointer-events: auto;
+}
+
+.asistente-abrir {
+  display: grid;
+  place-items: center;
+  width: 3.5rem;
+  height: 3.5rem;
+  border: 1px solid rgb(255 255 255 / 30%);
+  border-radius: 50%;
+  background: var(--azul-solido);
+  color: var(--texto-inverso);
+  box-shadow: var(--sombra-card);
+}
+
+.asistente-panel {
+  display: flex;
+  flex-direction: column;
+  width: min(25rem, calc(100vw - 2rem));
+  max-height: min(38rem, calc(100dvh - 6.5rem));
+  overflow: auto;
+  border: 1px solid var(--gris-borde);
+  border-radius: var(--radio-card);
+  background: var(--superficie);
+  box-shadow: var(--sombra-card);
+}
+
+.asistente-cabecera {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: .65rem 1rem;
+  background: var(--cabecera);
+  color: var(--texto-inverso);
+}
+
+.asistente-cabecera h2 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.asistente-cabecera button {
+  min-width: 2rem;
+  min-height: 2rem;
+  border: 1px solid currentColor;
+  border-radius: .4rem;
+  background: transparent;
+  color: inherit;
+  font-size: 1.35rem;
+  line-height: 1;
+}
+
+.asistente-contexto,
+.asistente-formulario {
+  padding: .75rem 1rem;
+}
+
+.asistente-contexto {
+  border-bottom: 1px solid var(--gris-borde);
+}
+
+.asistente-contexto p {
+  margin: .4rem 0 0;
+  font-size: .875rem;
+  overflow-wrap: anywhere;
+}
+
+.asistente-acciones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+  margin-top: .35rem;
+}
+
+.asistente .btn-accion {
+  width: auto;
+  min-height: 2.5rem;
+  padding: .35rem .7rem;
+  border: 0;
+  border-radius: .45rem;
+  font-size: .875rem;
+}
+
+.asistente-mensajes {
+  position: relative;
+  min-height: 4rem;
+  padding: .75rem 1rem;
+  overflow: auto;
+  overscroll-behavior: contain;
+  font-size: .9rem;
+}
+
+.asistente-mensajes p {
+  margin: 0;
+}
+
+.asistente-mensaje {
+  width: fit-content;
+  max-width: 92%;
+  margin-bottom: .6rem;
+  padding: .65rem .75rem;
+  border-radius: .7rem;
+  background: var(--gris-app);
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+}
+
+.asistente-mensajes .asistente-usuario {
+  margin: 0 0 .5rem auto;
+  background: var(--azul-hover);
+  white-space: pre-wrap;
+}
+
+.asistente-mensaje a {
+  display: inline-block;
+  margin-top: .35rem;
+  color: var(--azul-principal);
+}
+
+.asistente-respuesta {
+  white-space: pre-line;
+}
+
+.asistente-listado {
+  margin-top: .65rem;
+}
+
+.asistente-listado summary {
+  cursor: pointer;
+  font-weight: bold;
+}
+
+.asistente-listado ol {
+  max-height: 14rem;
+  margin: .3rem 0 0;
+  padding-left: 1.6rem;
+  overflow: auto;
+}
+
+.asistente-listado li + li {
+  margin-top: .5rem;
+}
+
+.asistente-formulario {
+  border-top: 1px solid var(--gris-borde);
+  font-size: .9rem;
+}
+
+.asistente-formulario p {
+  margin: 0;
+}
+
+.asistente button:disabled {
+  cursor: wait;
+  opacity: .65;
+}
+
+.asistente :focus-visible {
+  outline: 2px solid var(--foco);
+  outline-offset: 2px;
+}
+
+.asistente-cabecera button:focus-visible {
+  outline-color: var(--texto-inverso);
+}
+
+#historial-alertas-instrumento {
+  scroll-margin-top: 1rem;
+}

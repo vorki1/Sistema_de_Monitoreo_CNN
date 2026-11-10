@@ -1,8 +1,17 @@
-function renderSubareas(area) {
+async function renderSubareas(area) {
 
-  actualizarNavbar('areas')
+  actualizarNavbar('areas', null, { tipo: 'subareas', area })
 
   const app = document.getElementById('app')
+  const version = VERSION_VISTA
+  app.innerHTML = '<p class="sin-datos" role="status">Cargando subáreas…</p>'
+  try {
+    await cargarSubareas(area)
+  } catch (error) {
+    if (version === VERSION_VISTA) mostrarErrorVista(error, () => renderSubareas(area))
+    return
+  }
+  if (version !== VERSION_VISTA) return
 
   const areaEncontrada = obtenerArea(area)
 
@@ -19,9 +28,10 @@ function renderSubareas(area) {
       <aside class="menu-lateral">
 
         <button
-          class="flecha-volver"
+          class="btn-volver flecha-volver"
+          type="button"
           onclick="renderAreas()"
-        ></button>
+        >Volver</button>
 
         <div class="tarjeta-info-menu tarjeta-info-mobile">
 
@@ -31,7 +41,7 @@ function renderSubareas(area) {
 
           <p>
             Selecciona una subárea para continuar hacia sus sistemas
-            y alertas activas.
+            e instrumentos.
           </p>
 
         </div>
@@ -52,12 +62,13 @@ function renderSubareas(area) {
 
         </div>
 
+        ${!areaEncontrada.subareas.length ? '<p class="sin-datos">No hay subáreas disponibles.</p>' : ''}
         ${ordenarSubareas(areaEncontrada.subareas).map(item => `
           <button
             class="card-area"
-            onclick="renderSistemas('${area}', '${item.subarea}')"
+            onclick="renderSistemas(${argumentoHTML(area)}, ${argumentoHTML(item.subarea)})"
           >
-            ${item.subarea}
+            ${textoHTML(item.subarea)}
           </button>
         `).join('')}
 
@@ -76,7 +87,7 @@ function renderSubareas(area) {
           <p>
             Esta vista muestra las subáreas asociadas al área seleccionada.
             Elige una subárea para consultar sus sistemas y visualizar
-            las alertas activas.
+            sus instrumentos e históricos.
           </p>
 
         </div>

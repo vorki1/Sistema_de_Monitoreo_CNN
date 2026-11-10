@@ -1,67 +1,300 @@
 const API_CONFIG = {
-  baseURL: 'data'
+  baseURL: 'http://localhost:8000',
+  timeout: 45000
 }
 
-async function cargarJSON(nombreArchivo) {
-  const url = `${API_CONFIG.baseURL}/${nombreArchivo}`
-
-  const response = await fetch(url)
-
-  if (!response.ok) {
-    throw new Error(`Error HTTP ${response.status} al cargar ${url}`)
+async function consultarAPI(ruta, { signal, body, timeout = API_CONFIG.timeout } = {}) {
+  const controller = new AbortController()
+  const cancelar = () => controller.abort()
+  signal?.addEventListener('abort', cancelar, { once: true })
+  if (signal?.aborted) cancelar()
+  const temporizador = setTimeout(cancelar, timeout)
+  try {
+    const response = await fetch(`${API_CONFIG.baseURL}${ruta}`, {
+      signal: controller.signal,
+      headers: { Accept: 'application/json', ...(body !== undefined && { 'Content-Type': 'application/json' }) },
+      ...(body !== undefined && { method: 'POST', body: JSON.stringify(body) })
+    })
+    if (!response.ok) {
+      const cuerpo = await response.json().catch(() => ({}))
+      const detalle = typeof cuerpo.detail === 'string' ? cuerpo.detail
+        : response.status === 422 ? `Parámetros inválidos: ${Array.isArray(cuerpo.detail)
+          ? cuerpo.detail.map(item => item.msg).filter(Boolean).join('; ') || 'revisa los valores enviados.'
+          : 'revisa los valores enviados.'}` : `Error HTTP ${response.status}`
+      const error = new Error(detalle)
+      error.status = response.status
+      throw error
+    }
+    const datos = await response.json()
+    if (datos?.error) throw new Error(String(datos.error))
+    return datos
+  } catch (error) {
+    if (signal?.aborted) throw error
+    if (controller.signal.aborted) throw new Error('El servidor no respondió a tiempo. Intenta nuevamente.')
+    if (error instanceof TypeError) {
+      throw new Error('No se pudo conectar con el servidor del puerto 8000. Comprueba que esté iniciado y permita el acceso desde este frontend (CORS).')
+    }
+    throw error
+  } finally {
+    clearTimeout(temporizador)
+    signal?.removeEventListener('abort', cancelar)
   }
-
-  return await response.json()
 }
 
-async function cargarJsonParticionado(nombreBase, claveLista) {
-  const primeraParte = await cargarJSON(`${nombreBase}_1.json`)
-  const totalPartes = primeraParte.total_partes || 1
-
-  const otrasPartes = await Promise.all(
-    Array.from({ length: totalPartes - 1 }, (_, i) => i + 2)
-      .map(numeroParte => cargarJSON(`${nombreBase}_${numeroParte}.json`))
-  )
-
-  return [
-    ...(primeraParte[claveLista] || []),
-    ...otrasPartes.flatMap(parte => parte[claveLista] || [])
-  ]
+async function consultarAsistenteInstrumento(id, consulta, soloOperativas = false) {
+  if (!Number.isSafeInteger(id) || id <= 0 || !['estado', 'historial'].includes(consulta)) {
+    throw new Error('Selecciona un instrumento y una consulta válidos.')
+  }
+  const datos = await consultarAPI(`/asistente/instrumento/${id}`, {
+    body: { consulta, interpretar: true, ...(soloOperativas && { solo_operativas: true }) },
+    timeout: 100000
+  })
+  if (typeof datos?.respuesta !== 'string' || !datos.respuesta.trim() ||
+      datos.episodios?.identificador !== id ||
+      datos.episodios.estado !== (consulta === 'estado' ? 'activas' : 'todas')) {
+    throw new Error('El servidor devolvió una respuesta inesperada para esta consulta.')
+  }
+  return datos.respuesta
 }
 
-async function cargarDatosAlertas() {
-  const [estadisticasJson, alertas] = await Promise.all([
-    cargarJSON('datos_alertas_estadisticas.json'),
-    cargarJsonParticionado('datos_alertas', 'alertas')
+async function consultarAsistenteGeneral(consulta, soloOperativas = false) {
+  const datos = await consultarAPI('/asistente/general', {
+    body: { consulta, ...(soloOperativas && { solo_operativas: true }) },
+    timeout: 100000
+  })
+  if (typeof datos?.respuesta !== 'string' || !datos.respuesta.trim() || !Array.isArray(datos.alertas) ||
+      datos.alertas.some(alerta => !Number.isSafeInteger(alerta?.id) ||
+        !Number.isSafeInteger(alerta.identificador) || alerta.identificador <= 0 ||
+        !Number.isInteger(alerta.ciclos) || typeof alerta.tipo_alerta !== 'string' ||
+        typeof alerta.nivel_alerta !== 'string')) {
+    throw new Error('El servidor devolvió un listado de alertas inesperado.')
+  }
+  return datos
+}
+
+function exigirLista(valor) {
+  if (!Array.isArray(valor)) throw new Error('El servidor devolvió una colección con un formato inesperado.')
+  return valor
+}
+
+function normalizarAlerta(alerta) {
+  const campos = {
+    Identificador: 'identificador', Nombre_TAG: 'nombre_tag', Descripcion: 'descripcion',
+    Unidad_de_Ingenieria: 'unidad_de_ingenieria', Area: 'area', Subarea: 'subarea',
+    Sistema: 'sistema', Tipo_Alerta: 'tipo_alerta', Nivel_Alerta: 'nivel_alerta',
+    Fecha_Inicio_Alarma: 'fecha_inicio', Fecha_Ultima_Actualizacion: 'fecha_ultima_actualizacion',
+    Fecha_Fin: 'fecha_fin', Ciclos_Alarma: 'ciclos', Alarma_Activa: 'activa'
+  }
+  if (!alerta || typeof alerta !== 'object') throw new Error('El servidor devolvió una alerta con un formato inesperado.')
+  const normalizada = Object.fromEntries(Object.entries(campos).map(([destino, origen]) =>
+    [destino, alerta[destino] ?? alerta[origen] ?? null]
+  ))
+  normalizada.id = alerta.id ?? null
+  if (normalizada.Identificador === null || typeof normalizada.Alarma_Activa !== 'boolean') {
+    throw new Error('El servidor devolvió una alerta sin identificador o estado válido.')
+  }
+  return normalizada
+}
+
+function esAlertaOperativa(alerta) {
+  const nivel = String(alerta.Nivel_Alerta ?? '').trim().toUpperCase()
+  return nivel === 'CRITICO' || nivel === 'EMERGENCIA'
+}
+
+function validarEstadisticasAlertas(datos) {
+  const valores = [datos?.sensores?.total, datos?.sensores?.con_fallas,
+    datos?.sensores?.porcentaje_con_fallas, datos?.cantidad_alertas?.preventivas,
+    datos?.cantidad_alertas?.criticas, datos?.cantidad_alertas?.emergencias,
+    datos?.sistema_mas_alertas?.cantidad_alertas]
+  if (!valores.every(valor => typeof valor === 'number' && Number.isFinite(valor) && valor >= 0)) {
+    throw new Error('El servidor devolvió estadísticas de alertas con un formato inesperado.')
+  }
+  return datos
+}
+
+async function cargarDatosAlertas({ soloOperativas = false, signal } = {}) {
+  const ruta = soloOperativas ? '/alertas/datos_alertas?solo_operativas=true' : '/alertas/datos_alertas'
+  const datos = await consultarAPI(ruta, { signal })
+  return {
+    alertasDisponibles: true,
+    estadisticas: validarEstadisticasAlertas(datos.estadisticas),
+    alertas: exigirLista(datos.alertas).map(normalizarAlerta)
+  }
+}
+
+async function cargarEstadisticasAlertas({ soloOperativas = false, signal } = {}) {
+  const ruta = soloOperativas ? '/alertas/estadisticas?solo_operativas=true' : '/alertas/estadisticas'
+  return validarEstadisticasAlertas(await consultarAPI(ruta, { signal }))
+}
+
+async function cargarTablaAlertas({ soloOperativas = false, signal } = {}) {
+  const ruta = soloOperativas ? '/alertas/tabla-alertas-instrumentos?solo_operativas=true' : '/alertas/tabla-alertas-instrumentos'
+  return exigirLista(await consultarAPI(ruta, { signal })).map(normalizarAlerta)
+}
+
+async function cargarTiposAlerta(opciones) {
+  const tipos = exigirLista(await consultarAPI('/alertas/tipos', opciones))
+  if (tipos.some(tipo => typeof tipo !== 'string' || !tipo.trim())) {
+    throw new Error('El servidor devolvió tipos de alerta con un formato inesperado.')
+  }
+  return tipos
+}
+
+async function cargarPaginaAlertas({
+  soloActivas = true, estado, nivel, tipo, fecha, comparacionFecha, soloOperativas = false, page = 1, limit = 50
+} = {}, opciones) {
+  if (typeof soloActivas !== 'boolean' || !Number.isInteger(page) || page < 1 ||
+      !Number.isInteger(limit) || limit < 1 || limit > 500) {
+    throw new Error('La paginación de alertas debe usar una página positiva y un límite entre 1 y 500.')
+  }
+  if ((estado && !['todas', 'activas', 'cerradas'].includes(estado)) ||
+      (nivel && !['PREVENTIVO', 'CRITICO', 'EMERGENCIA'].includes(nivel))) {
+    throw new Error('El estado o nivel de alerta no es válido.')
+  }
+  const alcance = soloOperativas ? '&solo_operativas=true' : ''
+  const filtros = Object.entries({ estado, nivel, tipo, fecha, comparacion_fecha: comparacionFecha })
+    .filter(([, valor]) => valor)
+    .map(([clave, valor]) => `&${clave}=${encodeURIComponent(valor)}`).join('')
+  const datos = await consultarAPI(`/alertas/?solo_activas=${soloActivas}&page=${page}&limit=${limit}${alcance}${filtros}`, opciones)
+  if (!Number.isInteger(datos.total) || datos.total < 0 || !Number.isInteger(datos.total_pages) || datos.total_pages < 0 ||
+      !Number.isInteger(datos.page) || datos.page < 1 || !Number.isInteger(datos.limit) || datos.limit < 1) {
+    throw new Error('El servidor devolvió una paginación de alertas con un formato inesperado.')
+  }
+  return { ...datos, data: exigirLista(datos.data).map(normalizarAlerta) }
+}
+
+async function cargarDatosDashboard() {
+  const [datos, estadisticas, pagina] = await Promise.all([
+    cargarDatosAlertas({ soloOperativas: true }),
+    cargarEstadisticasAlertas({ soloOperativas: true }),
+    cargarPaginaAlertas({ soloOperativas: true })
   ])
-
-  return {
-    estadisticas: estadisticasJson.estadisticas || {},
-    alertas
-  }
+  // Los KPI del dashboard usan explícitamente /alertas/estadisticas.
+  return { datos: { ...datos, estadisticas }, pagina }
 }
 
-async function cargarInstrumentos() {
-  const instrumentos = await cargarJsonParticionado(
-    'instrumentos',
-    'instrumentos'
-  )
-
-  return {
-    instrumentos
+async function cargarUltimoCicloExitoso(opciones) {
+  const datos = await consultarAPI('/matriz/ultimo-ciclo-exitoso', opciones)
+  const ciclo = datos?.ultimo_ciclo_exitoso
+  if (typeof datos?.espera_entre_ciclos_segundos !== 'number' ||
+      !Number.isFinite(datos.espera_entre_ciclos_segundos) || datos.espera_entre_ciclos_segundos < 0 ||
+      (ciclo !== null && (!ciclo || !Number.isFinite(Date.parse(ciclo.inicio)) ||
+        !Number.isFinite(Date.parse(ciclo.fin)) || typeof ciclo.duracion_segundos !== 'number' ||
+        !Number.isFinite(ciclo.duracion_segundos) || ciclo.duracion_segundos < 0 ||
+        !Number.isInteger(ciclo.instrumentos_evaluados) || ciclo.instrumentos_evaluados < 0))) {
+    throw new Error('El servidor devolvió el último ciclo exitoso con un formato inesperado.')
   }
+  return datos
+}
+
+async function cargarHistorialAlertasInstrumento(id, { estado = 'cerradas', page = 1, limit = 50, soloOperativas = false } = {}, opciones) {
+  const identificador = Number(id)
+  if (!['number', 'string'].includes(typeof id) || !Number.isSafeInteger(identificador) || identificador <= 0 ||
+      !['todas', 'activas', 'cerradas'].includes(estado) || !Number.isInteger(page) || page < 1 ||
+      !Number.isInteger(limit) || limit < 1 || limit > 500) {
+    throw new Error('Parámetros inválidos: usa un ID entero positivo, un estado válido, página mayor que cero y límite entre 1 y 500.')
+  }
+  const alcance = soloOperativas ? '&solo_operativas=true' : ''
+  const datos = await consultarAPI(`/alertas/instrumento/${identificador}/historial?estado=${estado}&page=${page}&limit=${limit}${alcance}`, opciones)
+  if (datos.identificador !== identificador || datos.estado !== estado || !Number.isInteger(datos.total) || datos.total < 0 ||
+      !Number.isInteger(datos.page) || datos.page < 1 || !Number.isInteger(datos.limit) || datos.limit < 1 ||
+      !Number.isInteger(datos.total_pages) || datos.total_pages < 0) {
+    throw new Error('El servidor devolvió el historial de alertas con un formato inesperado.')
+  }
+  const episodios = exigirLista(datos.data).map(normalizarAlerta)
+  if (episodios.some(episodio => !Number.isSafeInteger(episodio.id) || episodio.id <= 0 ||
+      Number(episodio.Identificador) !== identificador)) {
+    throw new Error('El historial contiene episodios sin identidad válida o de otro instrumento.')
+  }
+  return { ...datos, data: episodios }
+}
+
+function fechaAlerta(fecha) {
+  if (!fecha) return new Date(NaN)
+  // Las fechas sin offset de la base de datos representan UTC.
+  const texto = String(fecha)
+  return new Date(/(?:Z|[+-]\d{2}:\d{2})$/i.test(texto) ? texto : `${texto}Z`)
+}
+
+function formatearFechaAlerta(fecha) {
+  if (!fecha) return 'Sin fecha'
+  const valor = fechaAlerta(fecha)
+  if (Number.isNaN(valor.getTime())) return 'Fecha inválida'
+  return valor.toLocaleString('es-CL', {
+    timeZone: 'America/Santiago', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit'
+  })
 }
 
 async function cargarDatosBase() {
-  const [datosInstrumentos, instrumentos, jerarquia] = await Promise.all([
-    cargarDatosAlertas(),
-    cargarInstrumentos(),
-    cargarJSON('jerarquia1.json')
+  const [analisis, respuesta] = await Promise.all([
+    consultarAPI('/instrumento/analisis-matriz-a'),
+    consultarAPI('/instrumento/areas')
   ])
-
   return {
-    datosInstrumentos,
-    instrumentos,
-    jerarquia
+    analisis,
+    jerarquia: { jerarquia: exigirLista(respuesta.areas).map(area => ({ area, subareas: [] })) },
+    instrumentos: { instrumentos: [] },
+    datosInstrumentos: { alertasDisponibles: false, estadisticas: {}, alertas: [] }
   }
+}
+
+async function cargarSubareas(area) {
+  const respuesta = await consultarAPI(`/instrumento/areas/${encodeURIComponent(area)}/subareas`)
+  const nodo = obtenerArea(area)
+  nodo.subareas = exigirLista(respuesta.subareas).map(subarea => ({ subarea, sistemas: [] }))
+  return nodo
+}
+
+async function cargarSistemas(area, subarea) {
+  const respuesta = exigirLista(await consultarAPI(`/instrumento/subareas/${encodeURIComponent(subarea)}/sistemas`))
+  // La ruta agrupa nombres repetidos de varias áreas. El análisis conserva su contexto.
+  const contexto = DATOS_APP.analisis.sistemas_por_subarea?.find(item =>
+    String(item.area) === String(area) && item.subarea === subarea
+  )
+  if (!contexto && respuesta.length) {
+    throw new Error('No se pudo determinar a qué área pertenecen los sistemas. Actualiza el catálogo.')
+  }
+  const nodo = obtenerSubarea(area, subarea)
+  nodo.sistemas = respuesta.filter(sistema => contexto?.sistemas.includes(sistema))
+  return nodo
+}
+
+async function cargarInstrumentosDeSistema(area, subarea, sistema) {
+  const datos = exigirLista(await consultarAPI(`/instrumento/sistemas/${encodeURIComponent(sistema)}/instrumentos`))
+  return datos.filter(item =>
+    String(item.Area).trim() === String(area).trim() &&
+    String(item.Subarea).trim() === String(subarea).trim() &&
+    String(item.Sistema).trim() === String(sistema).trim()
+  )
+}
+
+async function cargarInformacionInstrumento(id, opciones) {
+  const datos = await consultarAPI(`/instrumento/${encodeURIComponent(id)}`, opciones)
+  const instrumento = exigirLista(datos.informacion_general).find(item => String(item.Identificador) === String(id))
+  if (!instrumento) throw new Error(`No se encontró el instrumento con ID ${id}.`)
+  return instrumento
+}
+
+async function cargarHistoricoInstrumento(id, minutos, opciones) {
+  if (!Number.isInteger(minutos) || minutos < 1 || minutos > 720) {
+    throw new Error('El intervalo debe ser un número entero entre 1 y 720 minutos.')
+  }
+  return exigirLista(await consultarAPI(`/instrumento/${encodeURIComponent(id)}/historico?minutos=${minutos}`, opciones))
+}
+
+function textoHTML(valor) {
+  return String(valor ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;')
+}
+
+function argumentoHTML(valor) {
+  return textoHTML(JSON.stringify(String(valor)))
+}
+
+function mostrarErrorVista(error, reintentar) {
+  document.getElementById('app').innerHTML = `<section class="detalle-card" role="alert">
+    <h2>No se pudieron cargar los datos</h2><p>${textoHTML(error.message)}</p>
+    <button class="btn-accion" id="reintentar-vista">Reintentar</button></section>`
+  document.getElementById('reintentar-vista').onclick = reintentar
 }

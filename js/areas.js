@@ -40,10 +40,11 @@ function renderAreas() {
 
         </div>
 
+        ${!areas.length ? '<p class="sin-datos">No hay áreas disponibles.</p>' : ''}
         ${areas.map(item => `
           <button
             class="card-area"
-            onclick="renderSubareas('${item.area}')"
+            onclick="renderSubareas(${argumentoHTML(item.area)})"
           >
             Área ${item.area}
           </button>
@@ -66,6 +67,7 @@ function renderAreas() {
             operacional, navegar por sus subáreas y acceder a los sistemas
             e instrumentos monitoreados.
           </p>
+          <p>Las alertas operativas de esta vista incluyen los niveles crítico y de emergencia.</p>
 
         </div>
 

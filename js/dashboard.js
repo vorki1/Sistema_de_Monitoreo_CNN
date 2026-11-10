@@ -1,6 +1,117 @@
 let FILTRO_NIVEL_DASHBOARD = ''
+let FILTRO_SUBAREA_DASHBOARD = null
 
-function renderDashboard() {
+let PAGINA_ALERTAS_DASHBOARD = null
+let ESTADO_ULTIMO_CICLO = { estado: 'cargando' }
+let CONSULTA_ULTIMO_CICLO = 0
+
+function renderPanelUltimoCiclo() {
+  const { estado, datos, error } = ESTADO_ULTIMO_CICLO
+  let contenido = '<p role="status">Consultando actualización…</p>'
+  if (estado === 'error') {
+    contenido = `<p role="alert">${textoHTML(error)}</p>
+      <button class="btn-accion" onclick="actualizarUltimoCicloDashboard()">Reintentar</button>`
+  } else if (estado === 'listo') {
+    const ciclo = datos.ultimo_ciclo_exitoso
+    contenido = ciclo === null ? '<p>Aún no hay una actualización registrada</p>' : `
+      <time class="dashboard-actualizacion-fecha" datetime="${textoHTML(ciclo.fin)}">${textoHTML(formatearFechaAlerta(ciclo.fin))}</time>
+      <p>Instrumentos evaluados: ${textoHTML(ciclo.instrumentos_evaluados)}</p>`
+  }
+  return `<h3 id="dashboard-actualizacion-titulo">Última actualización</h3>${contenido}`
+}
+
+async function actualizarUltimoCicloDashboard() {
+  const consulta = ++CONSULTA_ULTIMO_CICLO
+  ESTADO_ULTIMO_CICLO = { estado: 'cargando' }
+  const pintar = () => {
+    const panel = document.getElementById('ultimo-ciclo-dashboard')
+    if (panel) panel.innerHTML = renderPanelUltimoCiclo()
+  }
+  pintar()
+  try {
+    const datos = await cargarUltimoCicloExitoso()
+    if (consulta !== CONSULTA_ULTIMO_CICLO) return
+    ESTADO_ULTIMO_CICLO = { estado: 'listo', datos }
+  } catch (error) {
+    if (consulta !== CONSULTA_ULTIMO_CICLO) return
+    ESTADO_ULTIMO_CICLO = { estado: 'error', error: error.message }
+  }
+  pintar()
+}
+
+async function renderDashboard() {
+  actualizarNavbar('dashboard')
+  const version = VERSION_VISTA
+  document.getElementById('app').innerHTML = '<p class="sin-datos" role="status">Cargando alertas y estadísticas…</p>'
+  actualizarUltimoCicloDashboard()
+  try {
+    const { datos, pagina } = await cargarDatosDashboard()
+    if (version !== VERSION_VISTA) return
+    DATOS_APP.datosInstrumentos = datos
+    PAGINA_ALERTAS_DASHBOARD = pagina
+    FILTRO_NIVEL_DASHBOARD = ''
+    FILTRO_SUBAREA_DASHBOARD = null
+    renderDashboardAlertas()
+  } catch (error) {
+    if (version === VERSION_VISTA) mostrarErrorVista(error, renderDashboard)
+  }
+}
+
+async function cambiarPaginaAlertasDashboard(page) {
+  const version = VERSION_VISTA
+  const panel = document.getElementById('listado-alertas-dashboard')
+  if (!panel) return
+  panel.innerHTML = '<p role="status">Cargando página de alertas…</p>'
+  try {
+    const pagina = await cargarPaginaAlertas({ page, soloOperativas: true })
+    if (version !== VERSION_VISTA || !panel.isConnected) return
+    PAGINA_ALERTAS_DASHBOARD = pagina
+    renderDashboardAlertas()
+  } catch (error) {
+    if (version !== VERSION_VISTA || !panel.isConnected) return
+    panel.innerHTML = `<p role="alert">${textoHTML(error.message)}</p><button id="reintentar-pagina" class="btn-accion">Reintentar</button>`
+    document.getElementById('reintentar-pagina').onclick = () => cambiarPaginaAlertasDashboard(page)
+  }
+}
+
+function renderPaginacionAlertas({ page = 1, total_pages = 0, total = 0 } = {},
+  { unidad = 'alertas activas', etiqueta = 'Páginas de alertas' } = {}) {
+  return `<nav class="paginacion-alertas" aria-label="${etiqueta}">
+    <button class="btn-accion" type="button" data-pagina="${page - 1}" ${page <= 1 ? 'disabled' : ''}>Anterior</button>
+    <span>Página ${total_pages ? page : 0} de ${total_pages} · ${total} ${unidad}</span>
+    <button class="btn-accion" type="button" data-pagina="${page + 1}" ${page >= total_pages ? 'disabled' : ''}>Siguiente</button>
+    ${total_pages > 1 ? `<form class="paginacion-salto">
+      <label>Ir a la página
+        <input name="pagina" type="number" inputmode="numeric" min="1" max="${total_pages}" step="1" value="${page}" required>
+      </label>
+      <button class="btn-accion" type="submit">Ir</button>
+    </form>` : ''}
+  </nav>`
+}
+
+function conectarPaginacionAlertas(contenedor, cambiarPagina) {
+  if (!contenedor) return
+  contenedor.onclick = event => {
+    const boton = event.target.closest('button[data-pagina]')
+    if (boton && !boton.disabled) return cambiarPagina(Number(boton.dataset.pagina))
+  }
+  contenedor.onsubmit = event => {
+    if (!event.target.matches('.paginacion-salto')) return
+    event.preventDefault()
+    const campo = event.target.elements.pagina
+    const pagina = campo.valueAsNumber
+    if (!campo.reportValidity() || pagina === Number(campo.defaultValue)) return
+    return cambiarPagina(pagina)
+  }
+}
+
+function paginarResultados(datos, page = 1) {
+  const limite = 50
+  const desde = (page - 1) * limite
+  return { page, total_pages: Math.ceil(datos.length / limite), total: datos.length, data: datos.slice(desde, desde + limite) }
+}
+
+function renderDashboardAlertas(paginaFiltrada = 1) {
   actualizarNavbar('dashboard')
 
   const app = document.getElementById('app')
@@ -8,76 +119,92 @@ function renderDashboard() {
   const datos = DATOS_APP.datosInstrumentos || {}
   const estadisticas = datos.estadisticas || {}
   const alertas = (datos.alertas || []).filter(
-    alerta => alerta.Alarma_Activa === true
+    alerta => alerta.Alarma_Activa === true && esAlertaOperativa(alerta)
   )
 
-  const sensores = estadisticas.sensores || {}
-  const sistemaMasAlertas = estadisticas.sistema_mas_alertas || {}
-
-  const conteos = calcularConteosDashboard(alertas)
-  const alertasTabla = generarAlertasTablaDashboard(alertas)
-
-  const alertasFiltradas = FILTRO_NIVEL_DASHBOARD
-    ? alertasTabla.filter(alerta =>
-        normalizarTexto(alerta.nivel).includes(FILTRO_NIVEL_DASHBOARD)
-      )
-    : alertasTabla
+  const gruposSubarea = agruparAlertasPorSubareaDashboard(alertas)
+  const subareaSeleccionada = gruposSubarea.get(FILTRO_SUBAREA_DASHBOARD)
+  const resumenSubarea = subareaSeleccionada
+    ? resumirAlertasSubareaDashboard(subareaSeleccionada, DATOS_APP.analisis?.instrumentos_por_subarea)
+    : null
+  const sensores = resumenSubarea?.sensores ?? estadisticas.sensores
+  const sistemaMasAlertas = resumenSubarea?.sistemaMasAlertas ?? estadisticas.sistema_mas_alertas
+  const conteosPlanta = {
+    critico: estadisticas.cantidad_alertas.criticas,
+    emergencia: estadisticas.cantidad_alertas.emergencias
+  }
+  const alertasPorSubarea = subareaSeleccionada?.alertas ?? alertas
+  const hayFiltros = Boolean(FILTRO_NIVEL_DASHBOARD || subareaSeleccionada)
+  const alertasFiltradas = hayFiltros
+    ? generarAlertasTablaDashboard(alertasPorSubarea.filter(alerta =>
+        normalizarTexto(alerta.Nivel_Alerta).includes(FILTRO_NIVEL_DASHBOARD)
+      ))
+    : generarAlertasTablaDashboard((PAGINA_ALERTAS_DASHBOARD?.data || []).filter(esAlertaOperativa), false)
+  const paginacion = hayFiltros
+    ? paginarResultados(alertasFiltradas, paginaFiltrada)
+    : PAGINA_ALERTAS_DASHBOARD ?? undefined
 
   app.innerHTML = `
     <section class="dashboard-view">
 
       <div class="dashboard-top-row">
         <span class="estado-linea">
-          ● En línea
+          ● API conectada
         </span>
       </div>
 
       <div class="dashboard-header">
-
-        <div class="dashboard-title-row">
-
-          <h2>
-            Estado Operacional de Planta
-          </h2>
-
-          <button
-            class="info-button-dashboard"
-            onclick="mostrarInfoAlerta(event, 'GENERAL')"
-            aria-label="Información general sobre las alertas"
-          >
-            ?
-          </button>
-
+        <div class="dashboard-intro">
+          <div class="dashboard-title-row">
+            <h2>Estado Operacional de Planta</h2>
+            <button
+              class="info-button-dashboard"
+              onclick="mostrarInfoAlerta(event, 'GENERAL')"
+              aria-label="Información general sobre las alertas"
+            >
+              ?
+            </button>
+          </div>
+          <p>Alertas críticas y de emergencia activas.</p>
         </div>
 
-        <p>
-          Resumen del estado actual de los sistemas e instrumentos monitoreados
-        </p>
-
+        <div class="dashboard-controles">
+          <article class="dashboard-actualizacion" aria-labelledby="dashboard-actualizacion-titulo">
+            <span class="dashboard-actualizacion-icono">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                <circle cx="12" cy="12" r="9" />
+                <path d="M12 7v5l3 2" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </span>
+            <div id="ultimo-ciclo-dashboard" aria-live="polite">${renderPanelUltimoCiclo()}</div>
+          </article>
+          <button class="btn-accion" onclick="renderDashboard()">Actualizar datos</button>
+        </div>
       </div>
 
       <div class="dashboard-top-cards">
 
         ${renderKpiCard(
-          'PREVENTIVO',
-          'Alertas en preventivo',
-          conteos.preventivo,
-          'preventivo-card'
-        )}
-
-        ${renderKpiCard(
           'CRITICO',
           'Alertas en crítico',
-          conteos.critico,
+          conteosPlanta.critico,
           'critico-card'
         )}
 
         ${renderKpiCard(
           'EMERGENCIA',
           'Alertas en emergencia',
-          conteos.emergencia,
+          conteosPlanta.emergencia,
           'emergencia-card'
         )}
+
+        <aside class="dashboard-card acceso-todas-alertas" aria-labelledby="acceso-todas-alertas-titulo">
+          <div>
+            <h3 id="acceso-todas-alertas-titulo">Todas las alertas</h3>
+            <p>Activas y desactivadas de todos los niveles.</p>
+          </div>
+          <button type="button" class="btn-accion" onclick="mostrarVista('alertas')">Ver todas las alertas</button>
+        </aside>
 
       </div>
 
@@ -104,7 +231,7 @@ function renderDashboard() {
                 ? `
                   <button
                     class="chip-filtro-dashboard"
-                    onclick="limpiarFiltroDashboard()"
+                    onclick="limpiarFiltroDashboard('nivel')"
                   >
                     Filtro: ${FILTRO_NIVEL_DASHBOARD} ×
                   </button>
@@ -112,9 +239,18 @@ function renderDashboard() {
                 : ''
             }
 
+            ${subareaSeleccionada ? `
+              <button class="chip-filtro-dashboard" onclick="limpiarFiltroDashboard('subarea')"
+                aria-label="Quitar filtro de subárea: ${textoHTML(subareaSeleccionada.etiqueta)}">
+                Subárea: ${textoHTML(subareaSeleccionada.etiqueta)} ×
+              </button>` : ''}
+
           </div>
 
-          ${renderTablaDashboard(alertasFiltradas)}
+          <div id="listado-alertas-dashboard">
+            ${renderTablaDashboard(hayFiltros ? paginacion.data : alertasFiltradas)}
+            ${renderPaginacionAlertas(paginacion)}
+          </div>
 
         </article>
 
@@ -124,7 +260,8 @@ function renderDashboard() {
             Fallas por subárea
           </h3>
 
-          ${renderFallasPorSubareaDashboard(alertas)}
+          <p class="ayuda-subareas-dashboard">Selecciona una subárea para filtrar las alertas.</p>
+          ${renderFallasPorSubareaDashboard(gruposSubarea)}
 
         </article>
 
@@ -132,15 +269,20 @@ function renderDashboard() {
 
       <div class="dashboard-bottom-grid">
 
+        ${subareaSeleccionada ? `
+          <p class="dashboard-resumen-subarea">
+            <strong>Resumen de subárea</strong> · ${textoHTML(subareaSeleccionada.etiqueta)}
+          </p>` : ''}
+
         <article
           class="dashboard-card estadistica-card-dashboard sensores-card"
         >
 
           <h3>
-            Sensores analizados
+            Instrumentos con alertas críticas o de emergencia
           </h3>
 
-          ${renderIndicadorSensores(alertas, sensores)}
+          ${renderIndicadorSensores(sensores)}
 
         </article>
 
@@ -161,13 +303,10 @@ function renderDashboard() {
             <div>
 
               <strong>
-                ${sistemaMasAlertas.sistema || 'Sin alertas'}
+                ${textoHTML(sistemaMasAlertas.sistema || 'Sin alertas')}
               </strong>
 
-              <p>
-                ${sistemaMasAlertas.cantidad_alertas || 0}
-                alertas activas
-              </p>
+              <p>${sistemaMasAlertas.cantidad_alertas ?? 0} ${sistemaMasAlertas.cantidad_alertas === 1 ? 'alerta activa' : 'alertas activas'}</p>
 
             </div>
 
@@ -187,7 +326,7 @@ function renderDashboard() {
             Distribución de alertas
           </h3>
 
-          ${renderGraficoAlertas(conteos)}
+          ${renderGraficoAlertas(resumenSubarea?.conteos ?? conteosPlanta)}
 
         </article>
 
@@ -195,6 +334,8 @@ function renderDashboard() {
 
     </section>
   `
+  conectarPaginacionAlertas(document.getElementById('listado-alertas-dashboard'),
+    hayFiltros ? renderDashboardAlertas : cambiarPaginaAlertasDashboard)
 }
 
 
@@ -210,25 +351,17 @@ function renderKpiCard(nivel, label, valor, clase) {
       onclick="filtrarDashboardPorNivel('${nivel}')"
     >
 
-      <div class="kpi-card-header-dashboard">
-
-        <p>
-          ${label}
-        </p>
-
-        <button
-          class="info-button-dashboard"
-          onclick="mostrarInfoAlerta(event, '${nivel}')"
-          aria-label="Información sobre ${label}"
-        >
-          ?
-        </button>
-
-      </div>
-
+      <p>${label}</p>
       <h2 class="${valor === 0 ? 'cero' : ''}">
         ${valor}
       </h2>
+      <button
+        class="info-button-dashboard"
+        onclick="mostrarInfoAlerta(event, '${nivel}')"
+        aria-label="Información sobre ${label}"
+      >
+        ?
+      </button>
 
     </article>
   `
@@ -385,7 +518,7 @@ function mostrarInfoAlerta(event, nivel) {
             </strong>
 
             <span>
-              Observar y realizar seguimiento.
+              Consultar en Todas las alertas. Las reglas de escalamiento están en desarrollo.
             </span>
 
           </div>
@@ -673,97 +806,81 @@ function filtrarDashboardPorNivel(nivel) {
       ? ''
       : nivel
 
-  renderDashboard()
+  renderDashboardAlertas()
 }
 
 
-function limpiarFiltroDashboard() {
-  FILTRO_NIVEL_DASHBOARD = ''
-
-  renderDashboard()
+function filtrarDashboardPorSubarea(boton) {
+  const clave = boton.dataset.subarea
+  const desplazamiento = boton.closest('.lista-subareas-dashboard').scrollTop
+  FILTRO_SUBAREA_DASHBOARD = FILTRO_SUBAREA_DASHBOARD === clave ? null : clave
+  renderDashboardAlertas()
+  const actualizado = document.getElementById(boton.id)
+  actualizado.closest('.lista-subareas-dashboard').scrollTop = desplazamiento
+  actualizado.focus({ preventScroll: true })
 }
 
 
-function calcularConteosDashboard(alertas) {
-  const preventivo = new Set()
-  const critico = new Set()
-  const emergencia = new Set()
+function limpiarFiltroDashboard(filtro) {
+  if (filtro === 'subarea') FILTRO_SUBAREA_DASHBOARD = null
+  else FILTRO_NIVEL_DASHBOARD = ''
 
-  alertas.forEach(alerta => {
-    const sensor = String(
-      alerta.Nombre_TAG ||
-      alerta.Identificador ||
-      'Sin sensor'
-    )
+  renderDashboardAlertas()
+}
 
-    const nivel =
-      normalizarTexto(
-        alerta.Nivel_Alerta
-      )
 
-    if (
-      nivel.includes('PREVENTIVO')
-    ) {
-      preventivo.add(sensor)
-    }
+function resumirAlertasSubareaDashboard(grupo, catalogo) {
+  const registro = Array.isArray(catalogo)
+    ? catalogo.find(item => claveSubareaDashboard(item.Area, item.Subarea) === grupo.clave)
+    : null
+  const cantidad = registro?.cantidad_instrumentos
+  const total = Number.isInteger(cantidad) && cantidad >= 0 ? cantidad : null
+  const instrumentos = new Set()
+  const porSistema = new Map()
+  const conteos = { critico: 0, emergencia: 0 }
 
-    if (
-      nivel.includes('CRITICO')
-    ) {
-      critico.add(sensor)
-    }
-
-    if (
-      nivel.includes('EMERGENCIA')
-    ) {
-      emergencia.add(sensor)
-    }
-  })
-
+  for (const alerta of grupo.alertas) {
+    const identificador = String(alerta.Identificador ?? '').trim()
+    if (identificador) instrumentos.add(identificador)
+    if (normalizarTexto(alerta.Nivel_Alerta) === 'CRITICO') conteos.critico++
+    else conteos.emergencia++
+    const sistema = String(alerta.Sistema ?? '').trim()
+    if (sistema) porSistema.set(sistema, (porSistema.get(sistema) ?? 0) + 1)
+  }
+  const [sistema, cantidadAlertas = 0] = [...porSistema].sort(([nombreA, a], [nombreB, b]) =>
+    b - a || nombreA.localeCompare(nombreB, 'es')
+  )[0] ?? []
   return {
-    preventivo: preventivo.size,
-    critico: critico.size,
-    emergencia: emergencia.size
+    sensores: {
+      total,
+      con_fallas: instrumentos.size,
+      porcentaje_con_fallas: total > 0 && instrumentos.size <= total
+        ? Math.round(instrumentos.size * 10000 / total) / 100
+        : null
+    },
+    sistemaMasAlertas: { sistema: sistema ?? 'Sin sistema registrado', cantidad_alertas: cantidadAlertas },
+    conteos
   }
 }
 
 
-function generarAlertasTablaDashboard(alertas) {
-  return alertas
-    .map(alerta => ({
-      id: alerta.Identificador,
-
-      sensor:
-        alerta.Nombre_TAG ||
-        'Sin sensor',
-
-      equipo:
-        alerta.Sistema ||
-        'Sin equipo',
-
-      tipo:
-        formatearTexto(
-          alerta.Tipo_Alerta
-        ),
-
-      nivel:
-        formatearTexto(
-          alerta.Nivel_Alerta
-        ),
-
-      fecha:
-        alerta.Fecha_Inicio_Alarma
-    }))
-
-    .sort(
-      (a, b) =>
-        new Date(b.fecha).getTime() -
-        new Date(a.fecha).getTime()
-    )
+function generarAlertasTablaDashboard(alertas, ordenar = true) {
+  const filas = alertas.map(alerta => ({
+    id: alerta.Identificador,
+    sensor: alerta.Nombre_TAG || 'Sin sensor',
+    equipo: alerta.Sistema || 'Sin equipo',
+    tipo: formatearTexto(alerta.Tipo_Alerta),
+    nivel: formatearTexto(alerta.Nivel_Alerta),
+    fecha: alerta.Fecha_Inicio_Alarma,
+    activa: alerta.Alarma_Activa
+  }))
+  // La tabla paginada conserva el orden del backend; los filtros globales se ordenan por inicio.
+  return ordenar ? filas.sort((a, b) => fechaAlerta(b.fecha) - fechaAlerta(a.fecha)) : filas
 }
 
 
-function renderTablaDashboard(alertas) {
+function renderTablaDashboard(alertas, { vista = 'dashboard' } = {}) {
+  const mostrarEstado = vista === 'alertas'
   if (!alertas.length) {
     return `
       <div class="sin-datos">
@@ -776,17 +893,18 @@ function renderTablaDashboard(alertas) {
     .map(alerta => `
       <tr
         class="fila-clickable"
+        tabindex="0"
         onclick="
           renderDetalleInstrumento(
-            '${alerta.id}',
-            { tipo: 'dashboard' }
+            ${argumentoHTML(alerta.id)},
+            { tipo: ${argumentoHTML(vista)} }
           )
         "
       >
 
-        <td>
-          ${alerta.sensor}
-        </td>
+        <td>${textoHTML(alerta.id ?? '—')}</td>
+        <td>${formatearFechaDashboard(alerta.fecha)}</td>
+        <td>${textoHTML(alerta.sensor)}</td>
 
         <td>
           <span
@@ -795,59 +913,39 @@ function renderTablaDashboard(alertas) {
               ${claseNivelAlerta(alerta.nivel)}
             "
           >
-            ${alerta.nivel}
+            ${textoHTML(alerta.nivel)}
           </span>
         </td>
 
         <td>
-          ${alerta.tipo}
+          ${renderTipoAlerta(alerta.tipo)}
         </td>
 
-        <td class="col-desktop">
-          ${alerta.equipo}
+        <td>
+          ${textoHTML(alerta.equipo)}
         </td>
-
-        <td class="col-desktop">
-          ${formatearFechaDashboard(alerta.fecha)}
-        </td>
+        ${mostrarEstado ? `<td>${alerta.activa ? 'Activa' : 'Desactivada'}</td>` : ''}
 
       </tr>
     `)
     .join('')
 
   return `
-    <div class="dashboard-tabla-wrapper">
+    <div class="dashboard-tabla-wrapper" role="region" aria-label="Tabla de alertas de la planta" tabindex="0">
 
-      <table
-        class="
-          dashboard-tabla
-          tabla-mobile-prioritaria
-        "
-      >
+      <table class="dashboard-tabla${mostrarEstado ? ' dashboard-tabla-con-estado' : ''}">
 
         <thead>
 
           <tr>
 
-            <th>
-              Sensor
-            </th>
-
-            <th>
-              Nivel
-            </th>
-
-            <th>
-              Tipo alerta
-            </th>
-
-            <th class="col-desktop">
-              Equipo
-            </th>
-
-            <th class="col-desktop">
-              Hora
-            </th>
+            <th scope="col">ID</th>
+            <th scope="col">${mostrarEstado ? 'Fecha de inicio' : 'Fecha y hora'}</th>
+            <th scope="col">Sensor</th>
+            <th scope="col">Nivel</th>
+            <th scope="col">Tipo de alerta</th>
+            <th scope="col">Equipo</th>
+            ${mostrarEstado ? '<th scope="col">Estado</th>' : ''}
 
           </tr>
 
@@ -864,25 +962,35 @@ function renderTablaDashboard(alertas) {
 }
 
 
-function renderFallasPorSubareaDashboard(alertas) {
-  const conteo = {}
+function claveSubareaDashboard(area, subarea) {
+  return JSON.stringify([String(area ?? '').trim(), String(subarea ?? '').trim()])
+}
 
-  alertas.forEach(alerta => {
-    const subarea =
-      alerta.Subarea ||
-      'Sin subárea'
+function agruparAlertasPorSubareaDashboard(alertas) {
+  const grupos = new Map()
+  const nombres = new Map()
+  for (const alerta of alertas) {
+    const area = String(alerta.Area ?? '').trim()
+    const subarea = String(alerta.Subarea ?? '').trim()
+    const clave = claveSubareaDashboard(area, subarea)
+    if (!grupos.has(clave)) {
+      const nombre = subarea || 'Sin subárea'
+      grupos.set(clave, { clave, nombre, area, alertas: [] })
+      nombres.set(nombre, (nombres.get(nombre) ?? 0) + 1)
+    }
+    grupos.get(clave).alertas.push(alerta)
+  }
+  for (const grupo of grupos.values()) {
+    grupo.etiqueta = nombres.get(grupo.nombre) > 1
+      ? `${grupo.nombre} · ${grupo.area ? `Área ${grupo.area}` : 'Sin área'}`
+      : grupo.nombre
+  }
+  return grupos
+}
 
-    conteo[subarea] =
-      (conteo[subarea] || 0) + 1
-  })
 
-  const entradas =
-    Object
-      .entries(conteo)
-      .sort(
-        (a, b) =>
-          b[1] - a[1]
-      )
+function renderFallasPorSubareaDashboard(grupos) {
+  const entradas = [...grupos].sort((a, b) => b[1].alertas.length - a[1].alertas.length)
 
   if (!entradas.length) {
     return `
@@ -892,11 +1000,7 @@ function renderFallasPorSubareaDashboard(alertas) {
     `
   }
 
-  const mayor =
-    Math.max(
-      ...Object.values(conteo),
-      1
-    )
+  const mayor = entradas[0][1].alertas.length
 
   return `
     <div class="lista-subareas-dashboard">
@@ -904,36 +1008,39 @@ function renderFallasPorSubareaDashboard(alertas) {
       ${
         entradas
           .map(
-            ([subarea, cantidad], index) => {
+            ([clave, grupo], index) => {
+              const cantidad = grupo.alertas.length
               const porcentaje =
                 Math.round(
                   (cantidad / mayor) * 100
                 )
 
               return `
-                <div class="fila-subarea-dashboard">
+                <button type="button" class="fila-subarea-dashboard" id="filtro-subarea-dashboard-${index}"
+                  data-subarea="${textoHTML(clave)}" aria-pressed="${FILTRO_SUBAREA_DASHBOARD === clave}"
+                  aria-controls="listado-alertas-dashboard" onclick="filtrarDashboardPorSubarea(this)">
 
                   <span>
-                    ${subarea}
+                    ${textoHTML(grupo.etiqueta)}
                   </span>
 
-                  <div class="barra-track-dashboard">
+                  <span class="barra-track-dashboard" aria-hidden="true">
 
-                    <div
+                    <span
                       class="
                         barra-fill-dashboard
                         barra-${index % 5}
                       "
                       style="width:${porcentaje}%"
-                    ></div>
+                    ></span>
 
-                  </div>
+                  </span>
 
                   <strong>
                     ${cantidad}
                   </strong>
 
-                </div>
+                </button>
               `
             }
           )
@@ -963,33 +1070,23 @@ function formatearTexto(valor) {
     .replaceAll('_', ' ')
 }
 
+function etiquetaAlertaCongelada(tipo) {
+  const normalizado = normalizarTexto(formatearTexto(tipo))
+  if (normalizado === 'MEDIA CONGELADA') return 'Media congelada'
+  if (normalizado === 'SENAL CONGELADA') return 'Señal congelada'
+  return ''
+}
+
+function renderTipoAlerta(tipo) {
+  const congelada = etiquetaAlertaCongelada(tipo)
+  return congelada
+    ? `<span class="chip-alerta tipo-alerta-congelada">${congelada}</span>`
+    : textoHTML(formatearTexto(tipo) || '—')
+}
+
 
 function formatearFechaDashboard(fecha) {
-  if (!fecha) {
-    return 'Sin fecha'
-  }
-
-  const fechaConvertida =
-    new Date(fecha)
-
-  if (
-    Number.isNaN(
-      fechaConvertida.getTime()
-    )
-  ) {
-    return 'Fecha inválida'
-  }
-
-  return fechaConvertida
-    .toLocaleString(
-      'es-CL',
-      {
-        day: '2-digit',
-        month: '2-digit',
-        hour: '2-digit',
-        minute: '2-digit'
-      }
-    )
+  return formatearFechaAlerta(fecha)
 }
 
 
@@ -1026,53 +1123,24 @@ function claseNivelAlerta(nivel) {
 
 
 function renderGraficoAlertas(conteos) {
-  const total =
-    conteos.preventivo +
-    conteos.critico +
-    conteos.emergencia
+  const total = conteos.critico + conteos.emergencia
 
   if (total === 0) {
     return `
       <div class="sin-datos">
-        Sin alertas activas
+        Sin alertas críticas ni de emergencia activas
       </div>
     `
   }
 
-  const pPreventivo =
-    (
-      conteos.preventivo /
-      total
-    ) * 100
-
-  const pCritico =
-    pPreventivo +
-    (
-      conteos.critico /
-      total
-    ) * 100
+  const pCritico = (conteos.critico / total) * 100
 
   return `
     <div class="grafico-alertas-box">
 
       <div
         class="grafico-torta"
-        style="
-          background:
-          conic-gradient(
-            #ffd21c
-            0%
-            ${pPreventivo}%,
-
-            #ff6b1a
-            ${pPreventivo}%
-            ${pCritico}%,
-
-            #e60000
-            ${pCritico}%
-            100%
-          );
-        "
+        style="--porcion-critica: ${pCritico}%"
       >
 
         <div class="grafico-centro">
@@ -1082,20 +1150,6 @@ function renderGraficoAlertas(conteos) {
       </div>
 
       <div class="leyenda-alertas">
-
-        <div>
-
-          <span
-            class="color preventivo"
-          ></span>
-
-          Preventivas
-
-          <strong>
-            ${conteos.preventivo}
-          </strong>
-
-        </div>
 
         <div>
 
@@ -1132,64 +1186,24 @@ function renderGraficoAlertas(conteos) {
 }
 
 
-function renderIndicadorSensores(alertas, sensores) {
-  const sensoresRelevantes = new Set()
-
-  alertas.forEach(alerta => {
-    const nivel = normalizarTexto(alerta.Nivel_Alerta)
-
-    const esCritica = nivel.includes('CRITICO')
-    const esEmergencia = nivel.includes('EMERGENCIA')
-
-    if (esCritica || esEmergencia) {
-      const sensor = String(
-        alerta.Nombre_TAG ||
-        alerta.Identificador ||
-        ''
-      ).trim()
-
-      if (sensor) {
-        sensoresRelevantes.add(sensor)
-      }
-    }
-  })
-
-  const cantidad = sensoresRelevantes.size
-  const total = sensores.total || 0
-
-  const porcentaje = total > 0
-    ? ((cantidad / total) * 100).toFixed(1)
-    : '0.0'
-
-  return `
-    <div class="sensores-box sensores-box-compacto">
-
-      <div>
-
-        <div class="ratio-sensores">
-          <strong>${cantidad}</strong>
-          <span>/ ${total}</span>
-        </div>
-
-        <p>
-          Alertas con alta prioridad
-        </p>
-
-      </div>
-
-      <div class="porcentaje-principal porcentaje-compacto">
-        ${porcentaje}%
-        <span>del total</span>
-      </div>
-
-    </div>
-  `
+function renderIndicadorSensores(sensores) {
+  return `<div class="sensores-box sensores-box-compacto">
+    <div><div class="ratio-sensores"><strong>${sensores.con_fallas}</strong><span>/ ${sensores.total ?? '—'}</span></div>
+      <p>Instrumentos con alertas activas</p>
+      ${sensores.total === null ? '<p>Total de la subárea no disponible en el catálogo.</p>' : ''}</div>
+    ${sensores.porcentaje_con_fallas === null ? '' :
+      `<div class="porcentaje-principal porcentaje-compacto">${sensores.porcentaje_con_fallas}%<span>del total</span></div>`}
+  </div>`
 }
 
 
 document.addEventListener(
   'keydown',
   event => {
+    if (event.target.matches?.('tr.fila-clickable') && (event.key === 'Enter' || event.key === ' ')) {
+      event.preventDefault()
+      event.target.click()
+    }
     if (event.key === 'Escape') {
       cerrarModalInfoDashboard()
     }

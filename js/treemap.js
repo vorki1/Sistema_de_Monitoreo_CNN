@@ -1,17 +1,39 @@
+let TREEMAP_AREA = ''
 let TREEMAP_NIVEL = 'subarea'
 let TREEMAP_SUBAREA = ''
 let TREEMAP_SISTEMA = ''
 
-function renderTreemap() {
-  actualizarNavbar('treemap')
-  TREEMAP_NIVEL = 'subarea'
-  TREEMAP_SUBAREA = ''
-  TREEMAP_SISTEMA = ''
-  dibujarTreemap()
+function ubicacionTreemap() {
+  return { tipo: 'treemap', area: TREEMAP_AREA, subarea: TREEMAP_SUBAREA, sistema: TREEMAP_SISTEMA }
+}
+
+async function renderTreemap({ area = '', subarea = '', sistema = '' } = {}) {
+  TREEMAP_AREA = typeof area === 'string' ? area : ''
+  TREEMAP_SUBAREA = typeof subarea === 'string' ? subarea : ''
+  TREEMAP_SISTEMA = TREEMAP_SUBAREA && typeof sistema === 'string' ? sistema : ''
+  TREEMAP_NIVEL = TREEMAP_SISTEMA ? 'sensor' : TREEMAP_SUBAREA ? 'sistema' : 'subarea'
+  const ubicacion = ubicacionTreemap()
+  actualizarNavbar('treemap', null, ubicacion)
+  const version = VERSION_VISTA
+  document.getElementById('app').innerHTML = '<p class="sin-datos" role="status">Cargando alertas del treemap…</p>'
+  try {
+    const datos = await cargarDatosAlertas({ soloOperativas: true })
+    if (version !== VERSION_VISTA) return
+    DATOS_APP.datosInstrumentos.alertas = datos.alertas
+    DATOS_APP.datosInstrumentos.alertasDisponibles = true
+    dibujarTreemap()
+  } catch (error) {
+    if (version === VERSION_VISTA) mostrarErrorVista(error, () => renderTreemap(ubicacion))
+  }
 }
 
 function dibujarTreemap() {
+  guardarVistaActual(ubicacionTreemap())
   const app = document.getElementById('app')
+  if (!DATOS_APP.datosInstrumentos.alertasDisponibles) {
+    app.innerHTML = '<section class="pagina-treemap"><h1>Treemap de Alertas</h1><p class="sin-datos">Las alertas aún no están conectadas al backend. El treemap estará disponible cuando se integre su endpoint.</p></section>'
+    return
+  }
   const alertas = obtenerAlertasTreemap()
   const datos = obtenerDatosTreemap(alertas)
 
@@ -36,7 +58,7 @@ function dibujarTreemap() {
         </div>
 
         <p>
-          Selecciona un bloque para profundizar desde subáreas hacia sistemas e instrumentos con alertas activas.
+          Selecciona un bloque para ver las alertas críticas y de emergencia activas de sus sistemas e instrumentos.
         </p>
 
       </div>
@@ -50,7 +72,7 @@ function dibujarTreemap() {
           TREEMAP_SUBAREA
             ? `
               <button class="btn-ruta" onclick="volverTreemapSistemas()">
-                ${TREEMAP_SUBAREA}
+                ${textoHTML(TREEMAP_SUBAREA)} · Área ${textoHTML(TREEMAP_AREA)}
               </button>
             `
             : ''
@@ -60,7 +82,7 @@ function dibujarTreemap() {
           TREEMAP_SISTEMA
             ? `
               <span class="chip-ruta">
-                ${TREEMAP_SISTEMA}
+                ${textoHTML(TREEMAP_SISTEMA)}
               </span>
             `
             : ''
@@ -71,7 +93,7 @@ function dibujarTreemap() {
         ${
           datos.length
             ? renderBloquesTreemap(datos)
-            : `<div class="estado-treemap">No hay alertas para mostrar</div>`
+            : `<div class="estado-treemap">No hay alertas críticas ni de emergencia activas en esta selección.</div>`
         }
       </article>
     </section>
@@ -80,22 +102,24 @@ function dibujarTreemap() {
 
 function obtenerAlertasTreemap() {
   return (DATOS_APP.datosInstrumentos.alertas || []).filter(alerta => {
-    return alerta.Alarma_Activa === true && puntajeNivelTreemap(alerta.Nivel_Alerta) > 0
+    return alerta.Alarma_Activa === true && puntajeNivelTreemap(alerta.Nivel_Alerta) >= 2
   })
 }
 
 function obtenerDatosTreemap(alertas) {
   if (TREEMAP_NIVEL === 'subarea') {
-    return agruparTreemap(alertas, 'Subarea')
+    const areas = [...new Set(alertas.map(alerta => String(alerta.Area)))]
+    return areas.flatMap(area => agruparTreemap(alertas.filter(alerta => String(alerta.Area) === area), 'Subarea')
+      .map(item => ({ ...item, area }))).sort((a, b) => b.valor - a.valor)
   }
 
   if (TREEMAP_NIVEL === 'sistema') {
-    const filtradas = alertas.filter(alerta => alerta.Subarea === TREEMAP_SUBAREA)
+    const filtradas = alertas.filter(alerta => String(alerta.Area) === TREEMAP_AREA && alerta.Subarea === TREEMAP_SUBAREA)
     return agruparTreemap(filtradas, 'Sistema')
   }
 
   const filtradas = alertas.filter(alerta =>
-    alerta.Subarea === TREEMAP_SUBAREA &&
+    String(alerta.Area) === TREEMAP_AREA && alerta.Subarea === TREEMAP_SUBAREA &&
     alerta.Sistema === TREEMAP_SISTEMA
   )
 
@@ -111,7 +135,7 @@ function obtenerDatosTreemap(alertas) {
 }
 
 function agruparTreemap(alertas, campo) {
-  const grupos = {}
+  const grupos = Object.create(null)
 
   alertas.forEach(alerta => {
     const clave = alerta[campo] || 'Sin dato'
@@ -132,8 +156,7 @@ function agruparTreemap(alertas, campo) {
         valor: items.length,
         nivel: nivelMaximo,
         emergencia: items.filter(item => puntajeNivelTreemap(item.Nivel_Alerta) === 3).length,
-        critico: items.filter(item => puntajeNivelTreemap(item.Nivel_Alerta) === 2).length,
-        preventivo: items.filter(item => puntajeNivelTreemap(item.Nivel_Alerta) === 1).length
+        critico: items.filter(item => puntajeNivelTreemap(item.Nivel_Alerta) === 2).length
       }
     })
     .sort((a, b) => b.valor - a.valor)
@@ -151,10 +174,10 @@ function renderBloquesTreemap(datos) {
           <button
             class="bloque-treemap ${claseColorTreemap(item.nivel)}"
             style="flex-basis:${proporcion}%"
-            onclick="clickTreemap('${escapeHTML(item.nombre)}', '${item.identificador || ''}')"
-            title="${item.nombre}"
+            onclick="clickTreemap(${argumentoHTML(item.nombre)}, ${argumentoHTML(item.identificador || '')}, ${argumentoHTML(item.area || '')})"
+            title="${textoHTML(item.nombre)}"
           >
-            <strong>${item.nombre}</strong>
+            <strong>${textoHTML(item.nombre)}</strong>${item.area ? `<small>Área ${textoHTML(item.area)}</small>` : ''}
             <span>${item.valor} alerta${item.valor === 1 ? '' : 's'}</span>
             ${renderResumenNiveles(item)}
           </button>
@@ -166,20 +189,21 @@ function renderBloquesTreemap(datos) {
 
 function renderResumenNiveles(item) {
   if (TREEMAP_NIVEL === 'sensor') {
-    return `<small>${item.nivelTexto || '-'}</small>`
+    return `<small>${textoHTML(item.nivelTexto || '-')}</small>
+      ${item.tipo ? `<small>${renderTipoAlerta(item.tipo)}</small>` : ''}`
   }
 
   return `
     <small>
-      E: ${item.emergencia || 0} · 
-      C: ${item.critico || 0} · 
-      P: ${item.preventivo || 0}
+      E: ${item.emergencia || 0} ·
+      C: ${item.critico || 0}
     </small>
   `
 }
 
-function clickTreemap(nombre, identificador) {
+function clickTreemap(nombre, identificador, area) {
   if (TREEMAP_NIVEL === 'subarea') {
+    TREEMAP_AREA = String(area)
     TREEMAP_SUBAREA = nombre
     TREEMAP_SISTEMA = ''
     TREEMAP_NIVEL = 'sistema'
@@ -195,19 +219,12 @@ function clickTreemap(nombre, identificador) {
   }
 
   if (TREEMAP_NIVEL === 'sensor' && identificador) {
-    renderDetalleInstrumento(
-      identificador,
-      {
-        tipo: 'treemap',
-        nivel: TREEMAP_NIVEL,
-        subarea: TREEMAP_SUBAREA,
-        sistema: TREEMAP_SISTEMA
-      }
-    )
+    renderDetalleInstrumento(identificador, ubicacionTreemap())
   }
 }
 
 function volverTreemapSubareas() {
+  TREEMAP_AREA = ''
   TREEMAP_NIVEL = 'subarea'
   TREEMAP_SUBAREA = ''
   TREEMAP_SISTEMA = ''
@@ -229,7 +246,6 @@ function puntajeNivelTreemap(nivel) {
 
   if (texto.includes('EMERGENCIA')) return 3
   if (texto.includes('CRITICO')) return 2
-  if (texto.includes('PREVENTIVO')) return 1
 
   return 0
 }
@@ -237,7 +253,6 @@ function puntajeNivelTreemap(nivel) {
 function claseColorTreemap(nivel) {
   if (nivel === 3) return 'treemap-emergencia'
   if (nivel === 2) return 'treemap-critico'
-  if (nivel === 1) return 'treemap-preventivo'
   return 'treemap-normal'
 }
 

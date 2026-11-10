@@ -1,10 +1,24 @@
 let SISTEMAS_SELECCIONADOS = []
 
-function renderSistemas(area, subarea) {
+async function renderSistemas(area, subarea, seleccion = []) {
 
-  actualizarNavbar('areas')
+  actualizarNavbar('areas', null, { tipo: 'sistemas', area, subarea, sistemas: seleccion })
 
   const app = document.getElementById('app')
+  const version = VERSION_VISTA
+  app.innerHTML = '<p class="sin-datos" role="status">Cargando sistemas…</p>'
+  try {
+    if (!obtenerSubarea(area, subarea)) {
+      await cargarSubareas(area)
+      if (version !== VERSION_VISTA) return
+      if (!obtenerSubarea(area, subarea)) return renderSubareas(area)
+    }
+    await cargarSistemas(area, subarea)
+  } catch (error) {
+    if (version === VERSION_VISTA) mostrarErrorVista(error, () => renderSistemas(area, subarea, seleccion))
+    return
+  }
+  if (version !== VERSION_VISTA) return
 
   const subareaEncontrada = obtenerSubarea(area, subarea)
 
@@ -19,7 +33,7 @@ function renderSistemas(area, subarea) {
     return
   }
 
-  SISTEMAS_SELECCIONADOS = []
+  SISTEMAS_SELECCIONADOS = seleccion.filter(sistema => subareaEncontrada.sistemas.includes(sistema))
 
   app.innerHTML = `
     <section class="sistemas-view">
@@ -32,28 +46,29 @@ function renderSistemas(area, subarea) {
       <aside class="menu-lateral sistemas-menu">
 
         <button
-          class="flecha-volver"
-          onclick="renderSubareas('${area}')"
+          class="btn-volver flecha-volver"
+          type="button"
+          onclick="renderSubareas(${argumentoHTML(area)})"
         >
-          ←
+          Volver
         </button>
 
         <h1 class="titulo-sistemas">
-          Sistemas de ${subarea}
+          Sistemas de ${textoHTML(subarea)}
         </h1>
 
         <div class="acciones-sistemas">
 
           <button
             class="btn-accion"
-            onclick="seleccionarTodo('${area}', '${subarea}')"
+            onclick="seleccionarTodo(${argumentoHTML(area)}, ${argumentoHTML(subarea)})"
           >
             Seleccionar todo
           </button>
 
           <button
             class="btn-accion btn-limpiar"
-            onclick="limpiarSeleccion('${area}', '${subarea}')"
+            onclick="limpiarSeleccion(${argumentoHTML(area)}, ${argumentoHTML(subarea)})"
           >
             Limpiar selección
           </button>
@@ -62,18 +77,19 @@ function renderSistemas(area, subarea) {
 
         <div class="selector-lista">
 
+          ${!subareaEncontrada.sistemas.length ? '<p class="sin-datos">No hay sistemas disponibles.</p>' : ''}
           ${subareaEncontrada.sistemas.map(sistema => `
             <button
-              class="card-sistema"
-              data-sistema="${sistema}"
+              class="card-sistema${SISTEMAS_SELECCIONADOS.includes(sistema) ? ' sistema-activo' : ''}"
+              data-sistema="${textoHTML(sistema)}"
               onclick="toggleSistema(
-                '${area}',
-                '${subarea}',
-                '${sistema}',
+                ${argumentoHTML(area)},
+                ${argumentoHTML(subarea)},
+                ${argumentoHTML(sistema)},
                 this
               )"
             >
-              ${sistema}
+              ${textoHTML(sistema)}
             </button>
           `).join('')}
 
@@ -92,13 +108,11 @@ function renderSistemas(area, subarea) {
         </button>
 
         <button
-          class="btn-volver-sistema-mobile"
-          onclick="renderSubareas('${area}')"
+          class="btn-volver btn-volver-sistema-mobile"
+          type="button"
+          onclick="renderSubareas(${argumentoHTML(area)})"
         >
-          <img
-            src="assets/icon-volver.svg"
-            alt="Volver"
-          >
+          Volver
         </button>
 
         <div class="encabezado-sistemas-mobile">
@@ -108,7 +122,7 @@ function renderSistemas(area, subarea) {
           </h2>
 
           <p class="subtitulo-subarea">
-            ${subarea}
+            ${textoHTML(subarea)}
           </p>
 
           <button
@@ -127,7 +141,7 @@ function renderSistemas(area, subarea) {
     </section>
   `
 
-  renderAlertasSeleccionadas(area, subarea)
+  renderInstrumentosSeleccionados(area, subarea)
 }
 
 
@@ -239,8 +253,8 @@ function mostrarInfoSistemas(event) {
         ¿Cómo utilizar esta sección?
       </strong>
 
-      Selecciona uno o varios sistemas para visualizar las alertas activas
-      de los instrumentos asociados a esos activos.
+      Selecciona uno o varios sistemas para consultar sus instrumentos
+      y acceder a su información y datos históricos.
 
     </div>
   `
@@ -379,7 +393,7 @@ function toggleSistema(
     boton.classList.add('sistema-activo')
   }
 
-  renderAlertasSeleccionadas(
+  renderInstrumentosSeleccionados(
     area,
     subarea
   )
@@ -407,7 +421,7 @@ function seleccionarTodo(area, subarea) {
       )
     })
 
-  renderAlertasSeleccionadas(
+  renderInstrumentosSeleccionados(
     area,
     subarea
   )
@@ -427,7 +441,7 @@ function limpiarSeleccion(area, subarea) {
       )
     })
 
-  renderAlertasSeleccionadas(
+  renderInstrumentosSeleccionados(
     area,
     subarea
   )

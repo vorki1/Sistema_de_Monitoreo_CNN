@@ -1,109 +1,285 @@
 let RETORNO_DETALLE = null
-function renderDetalleInstrumento(identificador,retorno = null) {
-  actualizarNavbar('areas')
+let GRAFICO_HISTORICO = null
+let OBSERVADOR_HISTORICO = null
+let PETICION_HISTORICO = null
+let CONSULTA_HISTORICO = 0
+let PETICION_HISTORIAL_ALERTAS = null
+let CONSULTA_HISTORIAL_ALERTAS = 0
+
+function limpiarHistorialAlertas() {
+  CONSULTA_HISTORIAL_ALERTAS++
+  PETICION_HISTORIAL_ALERTAS?.abort()
+  PETICION_HISTORIAL_ALERTAS = null
+}
+
+function limpiarGraficoHistorico() {
+  CONSULTA_HISTORICO++
+  PETICION_HISTORICO?.abort()
+  PETICION_HISTORICO = null
+  OBSERVADOR_HISTORICO?.disconnect()
+  OBSERVADOR_HISTORICO = null
+  GRAFICO_HISTORICO?.dispose()
+  GRAFICO_HISTORICO = null
+}
+
+async function renderDetalleInstrumento(identificador, retorno = null) {
+  const vista = ['dashboard', 'treemap', 'alertas'].includes(retorno?.tipo) ? retorno.tipo : 'areas'
+  const soloOperativas = vista !== 'alertas'
+  actualizarNavbar(vista, identificador, { tipo: 'detalle', identificador: Number(identificador), retorno })
   RETORNO_DETALLE = retorno
+  const version = VERSION_VISTA
   const app = document.getElementById('app')
-
-  const instrumento = obtenerInstrumentoPorId(identificador)
-  const alertas = obtenerAlertasPorInstrumento(identificador)
-
-  if (!instrumento && !alertas.length) {
-    app.innerHTML = `
-      <section class="detalle-view">
-        <div class="detalle-card">
-          <button class="detalle-volver" onclick="renderAreas()">←</button>
-          <p>No se encontró información para el instrumento ${identificador}.</p>
-        </div>
-      </section>
-    `
-    return
+  app.innerHTML = '<p class="sin-datos" role="status">Cargando información del instrumento…</p>'
+  let info
+  let errorInformacion = null
+  try {
+    info = await cargarInformacionInstrumento(identificador)
+  } catch (error) {
+    // Un instrumento retirado del catálogo puede conservar episodios de alertas.
+    errorInformacion = error
   }
-
-  const info = instrumento || alertas[0]
-
+  if (version !== VERSION_VISTA) return
+  const campos = [['ID', 'Identificador'], ['TAG', 'Nombre_TAG'], ['Descripción', 'Descripcion'],
+    ['Área', 'Area'], ['Subárea', 'Subarea'], ['Sistema', 'Sistema'], ['Unidad', 'Unidad_de_Ingenieria']]
   app.innerHTML = `
     <section class="detalle-view">
-      <article class="detalle-card">
-        <button class="btn-volver" onclick="volverDesdeDetalle()">
-          <img src="assets/icon-volver.svg" alt="Volver">
+      <div class="detalle-navegacion">
+        <button class="btn-volver" type="button" onclick="volverDesdeDetalle()">
+          Volver
         </button>
-
-        <h2>Información del Instrumento</h2>
-
-        <table class="tabla-detalle">
-          <tbody>
-            <tr>
-              <th>ID</th>
-              <td>${info.Identificador || '-'}</td>
-            </tr>
-            <tr>
-              <th>TAG</th>
-              <td>${info.Nombre_TAG || '-'}</td>
-            </tr>
-            <tr>
-              <th>Descripción</th>
-              <td>${info.Descripcion || '-'}</td>
-            </tr>
-            <tr>
-              <th>Área</th>
-              <td>${info.Area || '-'}</td>
-            </tr>
-            <tr>
-              <th>Subárea</th>
-              <td>${info.Subarea || '-'}</td>
-            </tr>
-            <tr>
-              <th>Sistema</th>
-              <td>${info.Sistema || '-'}</td>
-            </tr>
-            <tr>
-              <th>Unidad</th>
-              <td>${info.Unidad_de_Ingenieria || '-'}</td>
-            </tr>
-          </tbody>
-        </table>
+      </div>
+      <div class="detalle-resumen">
+        <section class="detalle-panel" aria-labelledby="titulo-info-instrumento">
+          <h2 id="titulo-info-instrumento">Información del instrumento</h2>
+          <div class="detalle-card detalle-ficha-instrumento">
+            ${errorInformacion ? `<p role="alert">${textoHTML(errorInformacion.message)}</p>
+              <p>Instrumento ${textoHTML(identificador)}. Puedes consultar sus alertas guardadas.</p>
+              <button id="reintentar-info-instrumento" class="btn-accion">Reintentar información</button>`
+              : `<table class="tabla-detalle"><tbody>${campos.map(([titulo, campo]) =>
+                `<tr><th>${titulo}</th><td>${textoHTML(info[campo] ?? '—')}</td></tr>`).join('')}</tbody></table>`}
+          </div>
+        </section>
+        <section class="detalle-panel" aria-labelledby="titulo-alertas-activas">
+          <div class="detalle-alertas-titulo">
+            <h2 id="titulo-alertas-activas">${soloOperativas ? 'Alertas críticas y de emergencia activas' : 'Alertas activas asociadas'}</h2>
+            <span id="conteo-alertas-activas" class="detalle-alertas-conteo" hidden></span>
+          </div>
+          <div class="detalle-alertas-contenido" role="region" aria-labelledby="titulo-alertas-activas" tabindex="0">
+            <div id="alertas-detalle-instrumento" role="status">Cargando alertas activas…</div>
+          </div>
+        </section>
+      </div>
+      <article class="detalle-card historico-card">
+        <h2>Histórico del instrumento</h2>
+        <form id="formulario-historico" class="controles-historico">
+          <label for="minutos-historico">Últimos minutos</label>
+          <input id="minutos-historico" type="number" min="1" max="720" step="1" value="60" required>
+          <button class="btn-accion" type="submit">Consultar</button>
+        </form>
+        <p id="estado-historico" role="status" aria-live="polite"></p>
+        <div id="grafico-historico" class="grafico-historico" role="img" aria-label="Histórico del instrumento" hidden></div>
       </article>
-
-      <article class="detalle-card">
-        <h2>Alertas asociadas</h2>
-        ${renderAlertasInstrumento(alertas)}
+      <article class="detalle-card historial-alertas-card" id="historial-alertas-instrumento"
+        data-instrumento="${textoHTML(identificador)}" data-solo-operativas="${soloOperativas}">
+        <h2>Historial de alertas</h2>
+        <p>Cada registro es un episodio guardado, distinto de las muestras del gráfico. Las fechas se muestran en hora de Chile.</p>
+        ${soloOperativas ? '<p>Este historial muestra episodios de nivel crítico o de emergencia.</p>' : ''}
+        <label for="estado-historial-alertas">Estado de las alertas</label>
+        <select id="estado-historial-alertas">
+          <option value="cerradas" selected>Desactivadas</option>
+          <option value="activas">Activas</option>
+          <option value="todas">Todas</option>
+        </select>
+        <div id="contenido-historial-alertas" aria-live="polite"></div>
       </article>
-    </section>
-  `
+    </section>`
+  document.getElementById('formulario-historico').onsubmit = event => {
+    event.preventDefault()
+    actualizarHistoricoInstrumento(identificador, info?.Unidad_de_Ingenieria)
+  }
+  const reintentarInfo = document.getElementById('reintentar-info-instrumento')
+  if (reintentarInfo) reintentarInfo.onclick = () => renderDetalleInstrumento(identificador, retorno)
+  actualizarHistoricoInstrumento(identificador, info?.Unidad_de_Ingenieria)
+  cargarAlertasDetalleInstrumento(identificador, soloOperativas)
+  iniciarHistorialAlertasInstrumento(identificador)
+}
+
+function iniciarHistorialAlertasInstrumento(id) {
+  const selector = document.getElementById('estado-historial-alertas')
+  selector.value = 'cerradas'
+  selector.onchange = () => cargarHistorialAlertasFicha(id, selector.value, 1)
+  return cargarHistorialAlertasFicha(id, 'cerradas', 1)
+}
+
+function renderTablaHistorialAlertas(pagina) {
+  const filas = pagina.data.map(episodio => `<tr data-episodio="${textoHTML(episodio.id)}">
+    <td>${textoHTML(episodio.id)}</td>
+    <td>${renderTipoAlerta(episodio.Tipo_Alerta)}</td>
+    <td><span class="chip-alerta ${claseNivelAlerta(episodio.Nivel_Alerta)}">${textoHTML(episodio.Nivel_Alerta ?? '—')}</span></td>
+    <td>${episodio.Alarma_Activa ? 'Activa' : 'Desactivada'}</td>
+    <td>${textoHTML(formatearFechaAlerta(episodio.Fecha_Inicio_Alarma))}</td>
+    <td>${textoHTML(formatearFechaAlerta(episodio.Fecha_Ultima_Actualizacion))}</td>
+    <td>${episodio.Fecha_Fin === null && episodio.Alarma_Activa ? 'En curso' : textoHTML(formatearFechaAlerta(episodio.Fecha_Fin))}</td>
+    <td>${textoHTML(episodio.Ciclos_Alarma ?? '—')}</td>
+  </tr>`).join('')
+  const tabla = filas ? `<div class="tabla-wrapper"><table class="tabla-instrumentos tabla-historial-alertas">
+    <thead><tr><th>Episodio</th><th>Tipo</th><th>Nivel registrado</th><th>Estado</th><th>Inicio</th><th>Última actualización</th><th>Fin</th><th>Ciclos</th></tr></thead>
+    <tbody>${filas}</tbody></table></div>` : '<p class="sin-datos-detalle">No hay registros de alertas para el filtro seleccionado.</p>'
+  return tabla + renderPaginacionAlertas(pagina, { unidad: 'registros', etiqueta: 'Páginas del historial de alertas' })
+}
+
+async function cargarHistorialAlertasFicha(id, estado = 'cerradas', page = 1) {
+  limpiarHistorialAlertas()
+  const consulta = CONSULTA_HISTORIAL_ALERTAS
+  const ficha = document.getElementById('historial-alertas-instrumento')
+  const contenido = document.getElementById('contenido-historial-alertas')
+  if (!ficha || !contenido) return
+  const selector = document.getElementById('estado-historial-alertas')
+  selector.value = estado
+  contenido.innerHTML = '<p role="status">Cargando historial de alertas…</p>'
+  contenido.onclick = null
+  contenido.onsubmit = null
+  const controller = new AbortController()
+  PETICION_HISTORIAL_ALERTAS = controller
+  const vigente = () => consulta === CONSULTA_HISTORIAL_ALERTAS && ficha.isConnected && String(ficha.dataset.instrumento) === String(id)
+  try {
+    const soloOperativas = ficha.dataset.soloOperativas === 'true'
+    const pagina = await cargarHistorialAlertasInstrumento(id, { estado, page, limit: 50, soloOperativas }, { signal: controller.signal })
+    if (!vigente()) return
+    contenido.innerHTML = renderTablaHistorialAlertas(pagina)
+    conectarPaginacionAlertas(contenido, siguiente => {
+      if (vigente()) return cargarHistorialAlertasFicha(id, estado, siguiente)
+    })
+  } catch (error) {
+    if (!vigente() || controller.signal.aborted) return
+    contenido.innerHTML = `<p role="alert">No se pudo cargar el historial: ${textoHTML(error.message)}</p>
+      <button class="btn-accion" data-reintentar>Reintentar historial</button>`
+    contenido.onclick = event => {
+      if (event.target.closest('button[data-reintentar]') && vigente()) return cargarHistorialAlertasFicha(id, estado, page)
+    }
+  } finally {
+    if (consulta === CONSULTA_HISTORIAL_ALERTAS) PETICION_HISTORIAL_ALERTAS = null
+  }
+}
+
+async function cargarAlertasDetalleInstrumento(id, soloOperativas = false) {
+  const contenedor = document.getElementById('alertas-detalle-instrumento')
+  if (!contenedor) return
+  contenedor.textContent = 'Cargando alertas activas…'
+  try {
+    const alertas = await cargarTablaAlertas({ soloOperativas })
+    if (!contenedor.isConnected) return
+    const activas = alertas.filter(alerta =>
+      alerta.Alarma_Activa && String(alerta.Identificador) === String(id) &&
+      (!soloOperativas || esAlertaOperativa(alerta))
+    )
+    contenedor.innerHTML = renderAlertasInstrumento(activas)
+    const conteo = document.getElementById('conteo-alertas-activas')
+    conteo.textContent = `${activas.length} alertas`
+    conteo.hidden = activas.length <= 1
+  } catch (error) {
+    if (!contenedor.isConnected) return
+    contenedor.innerHTML = `<p role="alert">${textoHTML(error.message)}</p><button class="btn-accion">Reintentar alertas</button>`
+    contenedor.querySelector('button').onclick = () => cargarAlertasDetalleInstrumento(id, soloOperativas)
+  }
+}
+
+function normalizarHistorico(muestras) {
+  return muestras.map(punto => {
+    const fecha = Date.parse(punto.x)
+    const valor = punto.y
+    return [fecha, valor === null || valor === undefined || valor === '' ? null : Number(valor)]
+  }).filter(([fecha, valor]) => Number.isFinite(fecha) && (valor === null || Number.isFinite(valor)))
+    .sort((a, b) => a[0] - b[0])
+}
+
+function actualizarTemaGraficoHistorico() {
+  if (!GRAFICO_HISTORICO) return
+
+  const estilos = getComputedStyle(document.documentElement)
+  const color = variable => estilos.getPropertyValue(variable).trim()
+  const texto = color('--texto')
+  const borde = color('--gris-borde')
+  const serie = color('--azul-principal')
+
+  GRAFICO_HISTORICO.setOption({
+    textStyle: { color: texto, fontFamily: color('--fuente-datos') },
+    tooltip: {
+      backgroundColor: color('--superficie'),
+      borderColor: borde,
+      textStyle: { color: texto },
+      axisPointer: { label: { backgroundColor: color('--azul-solido'), color: color('--texto-inverso') } }
+    },
+    xAxis: { axisLabel: { color: texto }, axisLine: { lineStyle: { color: color('--borde-control') } } },
+    yAxis: {
+      axisLabel: { color: texto },
+      nameTextStyle: { color: texto },
+      splitLine: { lineStyle: { color: borde } }
+    },
+    dataZoom: [
+      {},
+      {
+        backgroundColor: color('--gris-fondo'),
+        borderColor: borde,
+        fillerColor: color('--grafico-seleccion'),
+        textStyle: { color: texto },
+        handleStyle: { color: color('--superficie'), borderColor: serie },
+        moveHandleStyle: { color: serie },
+        dataBackground: { lineStyle: { color: borde }, areaStyle: { color: borde } },
+        selectedDataBackground: { lineStyle: { color: serie }, areaStyle: { color: serie } }
+      }
+    ],
+    series: [{ lineStyle: { color: serie }, itemStyle: { color: serie } }]
+  })
+}
+
+async function actualizarHistoricoInstrumento(id, unidad) {
+  const input = document.getElementById('minutos-historico')
+  if (!input || !input.reportValidity()) return
+  const minutos = Number(input.value)
+  limpiarGraficoHistorico()
+  const consulta = CONSULTA_HISTORICO
+  const estado = document.getElementById('estado-historico')
+  const contenedor = document.getElementById('grafico-historico')
+  contenedor.hidden = true
+  estado.textContent = 'Cargando histórico…'
+  const controller = new AbortController()
+  PETICION_HISTORICO = controller
+  try {
+    const muestras = await cargarHistoricoInstrumento(id, minutos, { signal: controller.signal })
+    if (consulta !== CONSULTA_HISTORICO || !contenedor.isConnected) return
+    const puntos = normalizarHistorico(muestras)
+    if (!puntos.length || !puntos.some(([, valor]) => valor !== null)) {
+      if (muestras.length && !puntos.length) throw new Error('El histórico recibido no contiene muestras con el formato esperado (x, y).')
+      estado.textContent = 'No hay muestras disponibles para este intervalo.'
+      return
+    }
+    if (!window.echarts) throw new Error('No se pudo cargar la biblioteca del gráfico. Comprueba tu conexión y vuelve a consultar.')
+    contenedor.hidden = false
+    GRAFICO_HISTORICO = echarts.init(contenedor)
+    const formatoFecha = valor => new Date(valor).toLocaleString('es-CL', { timeZone: 'America/Santiago' })
+    GRAFICO_HISTORICO.setOption({
+      animation: false,
+      tooltip: { trigger: 'axis', axisPointer: { type: 'cross' }, valueFormatter: valor => `${valor ?? 'Sin dato'} ${unidad || ''}` },
+      grid: { left: 65, right: 30, top: 50, bottom: 85, containLabel: true },
+      xAxis: { type: 'time', axisLabel: { formatter: valor => new Date(valor).toLocaleTimeString('es-CL', { timeZone: 'America/Santiago' }) } },
+      yAxis: { type: 'value', scale: true, name: unidad || '' },
+      dataZoom: [{ type: 'inside' }, { type: 'slider', bottom: 10, labelFormatter: formatoFecha }],
+      series: [{ name: 'Valor', type: 'line', showSymbol: puntos.length === 1, connectNulls: false, data: puntos }]
+    })
+    actualizarTemaGraficoHistorico()
+    OBSERVADOR_HISTORICO = new ResizeObserver(() => GRAFICO_HISTORICO?.resize())
+    OBSERVADOR_HISTORICO.observe(contenedor)
+    estado.textContent = `${puntos.length} muestras · últimos ${minutos} minutos · hora de Chile.`
+  } catch (error) {
+    if (consulta !== CONSULTA_HISTORICO || controller.signal.aborted) return
+    contenedor.hidden = true
+    estado.textContent = `No se pudo cargar el histórico: ${error.message} Pulsa Consultar para reintentar.`
+  }
 }
 
 function volverDesdeDetalle() {
-  if (!RETORNO_DETALLE) {
-    actualizarNavbar('areas')
-    renderAreas()
-    return
-  }
-
-  if (RETORNO_DETALLE.tipo === 'dashboard') {
-    actualizarNavbar('dashboard')
-    renderDashboard()
-    return
-  }
-
-  if (RETORNO_DETALLE.tipo === 'sistemas') {
-    actualizarNavbar('areas')
-    renderSistemas(RETORNO_DETALLE.area, RETORNO_DETALLE.subarea)
-    return
-  }
-
-  if (RETORNO_DETALLE.tipo === 'treemap') {
-    actualizarNavbar('treemap')
-
-    TREEMAP_NIVEL = RETORNO_DETALLE.nivel
-    TREEMAP_SUBAREA = RETORNO_DETALLE.subarea
-    TREEMAP_SISTEMA = RETORNO_DETALLE.sistema
-
-    dibujarTreemap()
-    return
-  }
-
-  actualizarNavbar('areas')
-  renderAreas()
+  return abrirVista(RETORNO_DETALLE ?? { tipo: 'areas' })
 }
 
 function obtenerInstrumentoPorId(identificador) {
@@ -119,143 +295,43 @@ function obtenerAlertasPorInstrumento(identificador) {
 }
 
 function renderAlertasInstrumento(alertas) {
-
   if (!alertas.length) {
-    return `
-      <div class="sin-datos-detalle">
-        Este instrumento no tiene alertas activas.
-      </div>
-    `
+    return '<div class="sin-datos-detalle">No hay alertas activas para esta vista del instrumento.</div>'
   }
 
   return `
     <div class="lista-alertas-detalle">
-
       ${alertas.map((alerta, index) => {
-
-        const nivel = alerta.Nivel_Alerta || '-'
-        const tipo = alerta.Tipo_Alerta || '-'
-
-        const descripcionNivel = obtenerDescripcionNivelAlerta(nivel)
-        const descripcionTipo = obtenerDescripcionTipoAlerta(tipo)
+        const nivel = alerta.Nivel_Alerta || '—'
+        const tipo = alerta.Tipo_Alerta || '—'
+        const congelada = etiquetaAlertaCongelada(tipo)
 
         return `
-          <div class="alerta-detalle ${claseTarjetaAlerta(nivel)}">
-
-            <div class="alerta-detalle-header">
-
+          <article class="alerta-detalle">
+            <header class="alerta-detalle-header">
+              <p class="alerta-detalle-referencia">Alerta ${index + 1} · ${textoHTML(alerta.Nombre_TAG || '—')}</p>
+              <span class="chip-alerta ${claseNivelAlerta(nivel)}">${textoHTML(nivel)}</span>
+            </header>
+            <h3${congelada ? ' class="titulo-alerta-congelada"' : ''}>${congelada || textoHTML(formatearTexto(tipo))}</h3>
+            <p class="alerta-detalle-descripcion">${obtenerDescripcionTipoAlerta(tipo)}</p>
+            <p class="alerta-detalle-prioridad"><strong>Prioridad de revisión</strong> ${obtenerDescripcionNivelAlerta(nivel)}</p>
+            <dl class="alerta-detalle-datos">
               <div>
-                <span class="numero-alerta-detalle">
-                  Alerta ${index + 1}
-                </span>
-
-                <strong>
-                  ${alerta.Nombre_TAG || '-'}
-                </strong>
+                <dt>Inicio</dt>
+                <dd>${formatearFechaDashboard(alerta.Fecha_Inicio_Alarma)}</dd>
               </div>
-
-              <span class="chip-alerta ${claseNivelAlerta(nivel)}">
-                ${nivel}
-              </span>
-
-            </div>
-
-            <div class="alerta-detalle-datos">
-
-              <p>
-                <strong>Tipo:</strong>
-                ${formatearTexto(tipo)}
-              </p>
-
-              <p>
-                <strong>Inicio:</strong>
-                ${formatearFechaDashboard(alerta.Fecha_Inicio_Alarma)}
-              </p>
-
-              <p>
-                <strong>Última actualización:</strong>
-                ${formatearFechaDashboard(alerta.Fecha_Ultima_Actualizacion)}
-              </p>
-
-              <p>
-                <strong>Ciclos:</strong>
-                ${alerta.Ciclos_Alarma || '-'}
-                <span class="ciclos-ayuda">
-                  (1 ciclo = 10 minutos)
-                </span>
-              </p>
-
-            </div>
-
-            <div
-              class="
-                interpretacion-alerta
-                ${claseInterpretacionNivel(nivel)}
-              "
-            >
-
-              <h3>
-                Interpretación de la alerta
-              </h3>
-
-              <div class="interpretacion-referencia">
-
-                Alerta ${index + 1}
-
-                <span>
-                  •
-                </span>
-
-                ${formatearTexto(nivel)}
-
-                <span>
-                  •
-                </span>
-
-                ${formatearTexto(tipo)}
-
+              <div>
+                <dt>Última actualización</dt>
+                <dd>${formatearFechaDashboard(alerta.Fecha_Ultima_Actualizacion)}</dd>
               </div>
-
-              <div class="interpretacion-bloque">
-
-                <span class="interpretacion-etiqueta">
-                  Nivel de alerta
-                </span>
-
-                <strong class="interpretacion-valor">
-                  ${formatearTexto(nivel)}
-                </strong>
-
-                <p>
-                  ${descripcionNivel}
-                </p>
-
+              <div>
+                <dt>Ciclos</dt>
+                <dd>${textoHTML(alerta.Ciclos_Alarma ?? '—')}</dd>
               </div>
-
-              <div class="interpretacion-separador"></div>
-
-              <div class="interpretacion-bloque">
-
-                <span class="interpretacion-etiqueta">
-                  Tipo de alerta
-                </span>
-
-                <strong class="interpretacion-valor">
-                  ${formatearTexto(tipo)}
-                </strong>
-
-                <p>
-                  ${descripcionTipo}
-                </p>
-
-              </div>
-
-            </div>
-
-          </div>
+            </dl>
+          </article>
         `
       }).join('')}
-
     </div>
   `
 }
@@ -309,41 +385,4 @@ function obtenerDescripcionTipoAlerta(tipo) {
   }
 
   return 'No existe una descripción disponible para este tipo de alerta.'
-}
-
-function claseInterpretacionNivel(nivel) {
-
-  const nivelNormalizado = normalizarTexto(nivel)
-
-  if (nivelNormalizado.includes('PREVENTIVO')) {
-    return 'interpretacion-preventivo'
-  }
-
-  if (nivelNormalizado.includes('CRITICO')) {
-    return 'interpretacion-critico'
-  }
-
-  if (nivelNormalizado.includes('EMERGENCIA')) {
-    return 'interpretacion-emergencia'
-  }
-
-  return 'interpretacion-normal'
-}
-function claseTarjetaAlerta(nivel) {
-
-  const nivelNormalizado = normalizarTexto(nivel)
-
-  if (nivelNormalizado.includes('PREVENTIVO')) {
-    return 'tarjeta-alerta-preventivo'
-  }
-
-  if (nivelNormalizado.includes('CRITICO')) {
-    return 'tarjeta-alerta-critico'
-  }
-
-  if (nivelNormalizado.includes('EMERGENCIA')) {
-    return 'tarjeta-alerta-emergencia'
-  }
-
-  return 'tarjeta-alerta-normal'
 }

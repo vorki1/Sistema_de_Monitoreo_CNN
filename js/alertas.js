@@ -2,25 +2,127 @@ let ALERTAS_FILTRADAS_SISTEMA = []
 let FILTRO_TIPO_ALERTA = ''
 let FILTRO_NIVEL_ALERTA = ''
 
-function renderAlertasSeleccionadas(area, subarea) {
-  const contenedor = document.getElementById('tabla-alertas-sistema')
+function renderInstrumentosSeleccionados(area, subarea) {
+  const paneles = document.getElementById('tabla-alertas-sistema')
+  if (!paneles) return
+  const sistemas = [...SISTEMAS_SELECCIONADOS]
+  guardarVistaActual({ tipo: 'sistemas', area, subarea, sistemas })
+  if (!sistemas.length) {
+    paneles.innerHTML = '<p class="sin-datos">Selecciona uno o más sistemas para visualizar sus alertas e instrumentos.</p>'
+    return
+  }
+  paneles.innerHTML = `
+    <section class="alertas-panel" aria-labelledby="titulo-alertas-sistemas">
+      <h2 id="titulo-alertas-sistemas" class="titulo-panel-sistemas">Alertas críticas y de emergencia activas</h2>
+      <div id="alertas-sistemas-activas"></div>
+    </section>
+    <section id="panel-instrumentos-sistemas" class="alertas-panel" aria-labelledby="titulo-instrumentos-sistemas">
+      <div class="cabecera-instrumentos">
+        <h2 id="titulo-instrumentos-sistemas" class="titulo-panel-sistemas">Instrumentos</h2>
+        <div id="busqueda-instrumentos"></div>
+      </div>
+      <div id="listado-instrumentos-sistemas"></div>
+    </section>`
+  cargarAlertasSistemas(area, subarea)
+  return cargarListadoInstrumentos(area, subarea, sistemas, paneles.querySelector('#panel-instrumentos-sistemas'))
+}
+
+async function cargarListadoInstrumentos(area, subarea, sistemas, panel) {
+  const contenedor = panel.querySelector('#listado-instrumentos-sistemas')
+  contenedor.innerHTML = '<p class="sin-datos" role="status">Cargando instrumentos…</p>'
+  try {
+    const grupos = await Promise.all(sistemas.map(sistema => cargarInstrumentosDeSistema(area, subarea, sistema)))
+    if (!contenedor.isConnected) return
+    const instrumentos = [...new Map(grupos.flat().map(item => [String(item.Identificador), item])).values()]
+    panel.querySelector('#titulo-instrumentos-sistemas').textContent = `Instrumentos (${instrumentos.length})`
+    panel.querySelector('#busqueda-instrumentos').innerHTML = `
+      <label for="buscar-instrumento">Buscar instrumento</label>
+      ${renderCampoBusqueda('buscar-instrumento', 'ID, TAG, descripción o sistema')}`
+    contenedor.innerHTML = `
+      <div class="tabla-wrapper"><table class="tabla-instrumentos">
+        <thead><tr><th>ID</th><th>TAG</th><th>Sistema</th><th>Unidad</th><th>Descripción</th></tr></thead>
+        <tbody id="filas-instrumentos"></tbody>
+      </table></div><p id="instrumentos-vacios" class="sin-datos" role="status" hidden></p>
+      <div id="paginacion-instrumentos"></div>`
+    const buscar = panel.querySelector('#buscar-instrumento')
+    const filas = contenedor.querySelector('#filas-instrumentos')
+    const tabla = contenedor.querySelector('.tabla-wrapper')
+    const vacio = contenedor.querySelector('#instrumentos-vacios')
+    const navegacion = contenedor.querySelector('#paginacion-instrumentos')
+    const pintar = (page = 1) => {
+      const texto = normalizarFiltro(buscar.value)
+      const filtrados = instrumentos.filter(item => normalizarFiltro(
+        `${item.Identificador} ${item.Nombre_TAG} ${item.Descripcion} ${item.Sistema}`
+      ).includes(texto))
+      const pagina = paginarResultados(filtrados, page)
+      filas.innerHTML = pagina.data.map(item => `
+        <tr class="fila-clickable" tabindex="0" data-id="${textoHTML(item.Identificador)}">
+          <td>${textoHTML(item.Identificador)}</td>
+          <td>${textoHTML(item.Nombre_TAG)}</td>
+          <td>${textoHTML(item.Sistema)}</td>
+          <td>${textoHTML(item.Unidad_de_Ingenieria ?? '—')}</td>
+          <td>${textoHTML(item.Descripcion)}</td>
+        </tr>`).join('')
+      tabla.scrollTop = 0
+      vacio.hidden = filtrados.length > 0
+      vacio.textContent = texto ? 'No se encontraron instrumentos con esa búsqueda.' : 'No hay instrumentos para esta selección.'
+      navegacion.innerHTML = pagina.total_pages > 1
+        ? renderPaginacionAlertas(pagina, { unidad: 'instrumentos', etiqueta: 'Páginas de instrumentos' })
+        : ''
+    }
+    buscar.oninput = () => pintar()
+    filas.onclick = event => {
+      const fila = event.target.closest('tr[data-id]')
+      if (fila) renderDetalleInstrumento(fila.dataset.id, { tipo: 'sistemas', area, subarea, sistemas })
+    }
+    conectarPaginacionAlertas(navegacion, pintar)
+    pintar()
+  } catch (error) {
+    if (!contenedor.isConnected) return
+    contenedor.innerHTML = `<div role="alert"><p>${textoHTML(error.message)}</p><button class="btn-accion">Reintentar</button></div>`
+    contenedor.querySelector('button').onclick = () => cargarListadoInstrumentos(area, subarea, sistemas, panel)
+  }
+}
+
+function renderCampoBusqueda(id, placeholder) {
+  return `<div class="campo-busqueda">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+      <circle cx="11" cy="11" r="6" />
+      <path d="m15.25 15.25 4 4" />
+    </svg>
+    <input id="${id}" type="search" placeholder="${placeholder}">
+  </div>`
+}
+
+async function cargarAlertasSistemas(area, subarea) {
+  const contenedor = document.getElementById('alertas-sistemas-activas')
+  if (!contenedor) return
+  contenedor.innerHTML = '<p role="status">Cargando alertas activas…</p>'
+  try {
+    const alertas = await cargarTablaAlertas({ soloOperativas: true })
+    if (!contenedor.isConnected) return
+    renderAlertasSeleccionadas(area, subarea, alertas)
+  } catch (error) {
+    if (!contenedor.isConnected) return
+    contenedor.innerHTML = `<p role="alert">${textoHTML(error.message)}</p><button class="btn-accion">Reintentar alertas</button>`
+    contenedor.querySelector('button').onclick = () => cargarAlertasSistemas(area, subarea)
+  }
+}
+
+function renderAlertasSeleccionadas(area, subarea, alertas) {
+  const contenedor = document.getElementById('alertas-sistemas-activas')
   if (!contenedor) return
 
-  ALERTAS_FILTRADAS_SISTEMA = obtenerAlertasSeleccionadas(area, subarea)
+  ALERTAS_FILTRADAS_SISTEMA = obtenerAlertasSeleccionadas(area, subarea, alertas)
   FILTRO_TIPO_ALERTA = ''
   FILTRO_NIVEL_ALERTA = ''
 
   contenedor.innerHTML = `
-    <section class="alertas-panel">
+    <div>
       <div class="filtros-alertas filtros-alertas-dropdown">
         <fieldset class="filtro-busqueda">
-          <legend>Búsqueda general</legend>
-          <input 
-            id="filtro-sensor"
-            type="text"
-            placeholder="Buscar sensor, descripción, equipo o alerta..."
-            oninput="aplicarFiltrosAlertas()"
-          >
+          <legend><label for="filtro-sensor">Búsqueda general</label></legend>
+          ${renderCampoBusqueda('filtro-sensor', 'Sensor, descripción, equipo o alerta')}
         </fieldset>
 
         <fieldset class="dropdown-filtro">
@@ -52,11 +154,11 @@ function renderAlertasSeleccionadas(area, subarea) {
         </fieldset>
       </div>
 
-      <div id="tabla-alertas-contenido">
-        ${renderTablaAlertasSistema(ALERTAS_FILTRADAS_SISTEMA)}
-      </div>
-    </section>
+      <div id="tabla-alertas-contenido"></div>
+    </div>
   `
+  contenedor.querySelector('#filtro-sensor').oninput = aplicarFiltrosAlertas
+  aplicarFiltrosAlertas()
 }
 
 function renderOpcionesDropdown(tipoFiltro, opciones) {
@@ -66,8 +168,8 @@ function renderOpcionesDropdown(tipoFiltro, opciones) {
     </button>
 
     ${opciones.map(valor => `
-      <button onclick="seleccionarDropdownFiltro('${tipoFiltro}', '${escapeHTML(valor)}')">
-        ${formatearTextoFiltro(valor)}
+      <button onclick="seleccionarDropdownFiltro(${argumentoHTML(tipoFiltro)}, ${argumentoHTML(valor)})">
+        ${textoHTML(formatearTextoFiltro(valor))}
       </button>
     `).join('')}
   `
@@ -75,7 +177,6 @@ function renderOpcionesDropdown(tipoFiltro, opciones) {
 function renderOpcionesDropdownNivel(opciones) {
 
   const ordenNiveles = [
-    'PREVENTIVO',
     'CRITICO',
     'EMERGENCIA'
   ]
@@ -97,7 +198,7 @@ function renderOpcionesDropdownNivel(opciones) {
         onclick="seleccionarDropdownFiltro('nivel', '${valor}')"
       >
         <span class="circulo-nivel ${claseCirculoNivel(valor)}"></span>
-        ${formatearTextoFiltro(valor)}
+        ${textoHTML(formatearTextoFiltro(valor))}
       </button>
     `).join('')}
   `
@@ -156,13 +257,13 @@ function seleccionarDropdownFiltro(tipoFiltro, valor) {
   aplicarFiltrosAlertas()
 }
 
-function obtenerAlertasSeleccionadas(area, subarea) {
-  const alertas = DATOS_APP.datosInstrumentos.alertas || []
+function obtenerAlertasSeleccionadas(area, subarea, alertas = DATOS_APP.datosInstrumentos.alertas) {
 
   return alertas.filter(alerta =>
     String(alerta.Area) === String(area) &&
     alerta.Subarea === subarea &&
     alerta.Alarma_Activa === true &&
+    esAlertaOperativa(alerta) &&
     SISTEMAS_SELECCIONADOS.includes(alerta.Sistema)
   )
 }
@@ -176,6 +277,7 @@ function aplicarFiltrosAlertas() {
       ${alerta.Descripcion || ''}
       ${alerta.Sistema || ''}
       ${alerta.Tipo_Alerta || ''}
+      ${formatearTexto(alerta.Tipo_Alerta)}
       ${alerta.Nivel_Alerta || ''}
     `)
 
@@ -186,8 +288,15 @@ function aplicarFiltrosAlertas() {
     return textoOK && tipoOK && nivelOK
   })
 
-  document.getElementById('tabla-alertas-contenido').innerHTML =
-    renderTablaAlertasSistema(alertasFiltradas)
+  const contenedor = document.getElementById('tabla-alertas-contenido')
+  const pintar = (page = 1) => {
+    const pagina = paginarResultados(alertasFiltradas, page)
+    contenedor.innerHTML = renderTablaAlertasSistema(pagina.data) + (pagina.total_pages > 1
+      ? renderPaginacionAlertas(pagina, { etiqueta: 'Páginas de alertas de sistemas' })
+      : '')
+  }
+  conectarPaginacionAlertas(contenedor, pintar)
+  pintar()
 }
 
 function normalizarFiltro(valor) {
@@ -225,16 +334,16 @@ function renderTablaAlertasSistema(alertas) {
   }
 
   const filas = alertas.map(alerta => `
-    <tr class="fila-clickable" onclick="renderDetalleInstrumento('${alerta.Identificador}', { tipo: 'sistemas', area: '${alerta.Area}', subarea: '${alerta.Subarea}' })">
-      <td>${alerta.Nombre_TAG || '-'}</td>
+    <tr class="fila-clickable" tabindex="0" onclick="renderDetalleInstrumento(${argumentoHTML(alerta.Identificador)}, { tipo: 'sistemas', area: ${argumentoHTML(alerta.Area)}, subarea: ${argumentoHTML(alerta.Subarea)}, sistemas: [...SISTEMAS_SELECCIONADOS] })">
+      <td>${textoHTML(alerta.Nombre_TAG || '-')}</td>
       <td>
         <span class="chip-alerta ${claseNivelAlerta(alerta.Nivel_Alerta)}">
-          ${alerta.Nivel_Alerta || '-'}
+          ${textoHTML(alerta.Nivel_Alerta || '-')}
         </span>
       </td>
-      <td>${alerta.Tipo_Alerta || '-'}</td>
-      <td class="col-desktop">${alerta.Descripcion || '-'}</td>
-      <td class="col-desktop">${alerta.Sistema || '-'}</td>
+      <td>${renderTipoAlerta(alerta.Tipo_Alerta)}</td>
+      <td class="col-desktop">${textoHTML(alerta.Descripcion || '-')}</td>
+      <td class="col-desktop">${textoHTML(alerta.Sistema || '-')}</td>
       <td class="col-desktop">${formatearFechaDashboard(alerta.Fecha_Inicio_Alarma)}</td>
     </tr>
   `).join('')
@@ -273,22 +382,5 @@ function claseNivelAlerta(nivel) {
 }
 
 function formatearFechaDashboard(fecha) {
-  if (!fecha) return 'Sin fecha'
-
-  const fechaConvertida = new Date(fecha)
-
-  fechaConvertida.setHours(
-    fechaConvertida.getHours() - 4
-  )
-
-  if (Number.isNaN(fechaConvertida.getTime())) {
-    return 'Fecha inválida'
-  }
-
-  return fechaConvertida.toLocaleString('es-CL', {
-    day: '2-digit',
-    month: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit'
-  })
+  return formatearFechaAlerta(fecha)
 }
