@@ -1,3 +1,45 @@
+const accionesVista = {
+  abrirPanelSistemas: (event, boton, ...args) => abrirPanelSistemas(...args),
+  actualizarUltimoCicloDashboard: (event, boton, ...args) => actualizarUltimoCicloDashboard(...args),
+  cambiarPaginaTodasAlertas: (event, boton, ...args) => cambiarPaginaTodasAlertas(...args),
+  cerrarModalInfoAreas: (event, boton, ...args) => cerrarModalInfoAreas(...args),
+  cerrarModalInfoDashboard: (event, boton, ...args) => cerrarModalInfoDashboard(...args),
+  cerrarModalInfoSistemas: (event, boton, ...args) => cerrarModalInfoSistemas(...args),
+  cerrarModalInfoSubareas: (event, boton, ...args) => cerrarModalInfoSubareas(...args),
+  cerrarPanelSistemas: (event, boton, ...args) => cerrarPanelSistemas(...args),
+  clickTreemap: (event, boton, ...args) => clickTreemap(...args),
+  detalleDesdeSistemas: (event, boton, id, retorno) => renderDetalleInstrumento(id, { ...retorno, sistemas: [...SISTEMAS_SELECCIONADOS] }),
+  filtrarDashboardPorNivel: (event, boton, ...args) => filtrarDashboardPorNivel(...args),
+  filtrarDashboardPorSubarea: (event, boton) => filtrarDashboardPorSubarea(boton),
+  limpiarFiltroDashboard: (event, boton, ...args) => limpiarFiltroDashboard(...args),
+  limpiarSeleccion: (event, boton, ...args) => limpiarSeleccion(...args),
+  mostrarInfoAlerta: (event, boton, tipo) => mostrarInfoAlerta(event, tipo),
+  mostrarInfoAreas: (event) => mostrarInfoAreas(event),
+  mostrarInfoSistemas: (event) => mostrarInfoSistemas(event),
+  mostrarInfoSubareas: (event) => mostrarInfoSubareas(event),
+  mostrarVista: (event, boton, ...args) => mostrarVista(...args),
+  renderAreas: (event, boton, ...args) => renderAreas(...args),
+  renderDashboard: (event, boton, ...args) => renderDashboard(...args),
+  renderDetalleInstrumento: (event, boton, ...args) => renderDetalleInstrumento(...args),
+  renderSistemas: (event, boton, ...args) => renderSistemas(...args),
+  renderSubareas: (event, boton, ...args) => renderSubareas(...args),
+  seleccionarDropdownFiltro: (event, boton, ...args) => seleccionarDropdownFiltro(...args),
+  seleccionarTodo: (event, boton, ...args) => seleccionarTodo(...args),
+  toggleDropdownFiltro: (event, boton, ...args) => toggleDropdownFiltro(...args),
+  toggleSistema: (event, boton, area, subarea, sistema) => toggleSistema(area, subarea, sistema, boton),
+  volverDesdeDetalle: (event, boton, ...args) => volverDesdeDetalle(...args),
+  volverTreemapSistemas: (event, boton, ...args) => volverTreemapSistemas(...args),
+  volverTreemapSubareas: (event, boton, ...args) => volverTreemapSubareas(...args),
+}
+
+document.addEventListener('click', event => {
+  const boton = event.target.closest?.('[data-accion]')
+  if (!boton || !Object.hasOwn(accionesVista, boton.dataset.accion)) return
+
+  const argumentos = JSON.parse(boton.dataset.argumentos ?? '[]')
+  accionesVista[boton.dataset.accion](event, boton, ...argumentos)
+})
+
 let DATOS_APP = null
 let VERSION_VISTA = 0
 const CLAVE_VISTA_ACTUAL = 'cnn-vista-actual'

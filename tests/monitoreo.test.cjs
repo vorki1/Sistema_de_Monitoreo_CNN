@@ -48,6 +48,7 @@ function entorno(responder = () => ok(ciclo)) {
   const nodos = {}
   const llamadas = []
   const contexto = vm.createContext({ AbortController, setTimeout, clearTimeout, TypeError,
+    location: { hostname: 'localhost' },
     document: { addEventListener() {}, getElementById: id => nodos[id] || null },
     fetch: (url, opciones) => {
       llamadas.push({ url, opciones })
@@ -232,7 +233,7 @@ test('Todas las alertas conserva preventivas y combina filtros al cambiar de pá
   assert.match(listado.innerHTML, /tipo-alerta-congelada">Señal congelada/)
   assert.match(e.nodos.app.innerHTML, /<option value="cerradas">Desactivadas<\/option>/)
   assert.match(listado.innerHTML, /Página 1 de 2/)
-  assert.match(listado.innerHTML, /tipo: &quot;alertas&quot;/)
+  assert.match(listado.innerHTML, /\{&quot;tipo&quot;:&quot;alertas&quot;\}/)
   await listado.onsubmit({
     preventDefault() {},
     target: { matches: () => true, elements: { pagina: { valueAsNumber: 2, defaultValue: '1', reportValidity: () => true } } }

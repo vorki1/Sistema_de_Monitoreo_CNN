@@ -49,7 +49,7 @@ function dibujarTreemap() {
 
           <button
             class="info-button-dashboard"
-            onclick="mostrarInfoAlerta(event, 'GENERAL')"
+            ${accionHTML('mostrarInfoAlerta', 'GENERAL')}
             aria-label="Información general sobre las alertas"
           >
             ?
@@ -64,14 +64,14 @@ function dibujarTreemap() {
       </div>
 
       <div class="ruta-treemap">
-        <button class="btn-ruta-principal" onclick="volverTreemapSubareas()">
+        <button class="btn-ruta-principal" data-accion="volverTreemapSubareas">
           Subáreas
         </button>
 
         ${
           TREEMAP_SUBAREA
             ? `
-              <button class="btn-ruta" onclick="volverTreemapSistemas()">
+              <button class="btn-ruta" data-accion="volverTreemapSistemas">
                 ${textoHTML(TREEMAP_SUBAREA)} · Área ${textoHTML(TREEMAP_AREA)}
               </button>
             `
@@ -174,7 +174,7 @@ function renderBloquesTreemap(datos) {
           <button
             class="bloque-treemap ${claseColorTreemap(item.nivel)}"
             style="flex-basis:${proporcion}%"
-            onclick="clickTreemap(${argumentoHTML(item.nombre)}, ${argumentoHTML(item.identificador || '')}, ${argumentoHTML(item.area || '')})"
+            ${accionHTML('clickTreemap', String(item.nombre), String(item.identificador || ''), String(item.area || ''))}
             title="${textoHTML(item.nombre)}"
           >
             <strong>${textoHTML(item.nombre)}</strong>${item.area ? `<small>Área ${textoHTML(item.area)}</small>` : ''}

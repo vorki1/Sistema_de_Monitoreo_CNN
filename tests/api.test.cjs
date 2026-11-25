@@ -8,6 +8,7 @@ function cliente(responder) {
   const llamadas = []
   const contexto = vm.createContext({
     AbortController, setTimeout, clearTimeout, TypeError,
+    location: { hostname: 'localhost' },
     fetch: async (url, opciones) => {
       llamadas.push(url)
       return responder(new URL(url), opciones)

@@ -44,7 +44,7 @@ async function renderDetalleInstrumento(identificador, retorno = null) {
   app.innerHTML = `
     <section class="detalle-view">
       <div class="detalle-navegacion">
-        <button class="btn-volver" type="button" onclick="volverDesdeDetalle()">
+        <button class="btn-volver" type="button" data-accion="volverDesdeDetalle">
           Volver
         </button>
       </div>
@@ -260,7 +260,7 @@ async function actualizarHistoricoInstrumento(id, unidad) {
     const formatoFecha = valor => new Date(valor).toLocaleString('es-CL', { timeZone: 'America/Santiago' })
     GRAFICO_HISTORICO.setOption({
       animation: false,
-      tooltip: { trigger: 'axis', axisPointer: { type: 'cross' }, valueFormatter: valor => `${valor ?? 'Sin dato'} ${unidad || ''}` },
+      tooltip: { trigger: 'axis', renderMode: 'richText', axisPointer: { type: 'cross' }, valueFormatter: valor => `${valor ?? 'Sin dato'} ${unidad || ''}` },
       grid: { left: 65, right: 30, top: 50, bottom: 85, containLabel: true },
       xAxis: { type: 'time', axisLabel: { formatter: valor => new Date(valor).toLocaleTimeString('es-CL', { timeZone: 'America/Santiago' }) } },
       yAxis: { type: 'value', scale: true, name: unidad || '' },

@@ -1,5 +1,6 @@
 const API_CONFIG = {
-  baseURL: 'http://localhost:8000',
+  baseURL: globalThis.location?.hostname === 'localhost' || globalThis.location?.hostname === '127.0.0.1'
+    ? 'http://localhost:8000' : '/api',
   timeout: 45000
 }
 
@@ -12,6 +13,8 @@ async function consultarAPI(ruta, { signal, body, timeout = API_CONFIG.timeout }
   try {
     const response = await fetch(`${API_CONFIG.baseURL}${ruta}`, {
       signal: controller.signal,
+      cache: 'no-store',
+      redirect: 'error',
       headers: { Accept: 'application/json', ...(body !== undefined && { 'Content-Type': 'application/json' }) },
       ...(body !== undefined && { method: 'POST', body: JSON.stringify(body) })
     })
@@ -32,7 +35,7 @@ async function consultarAPI(ruta, { signal, body, timeout = API_CONFIG.timeout }
     if (signal?.aborted) throw error
     if (controller.signal.aborted) throw new Error('El servidor no respondió a tiempo. Intenta nuevamente.')
     if (error instanceof TypeError) {
-      throw new Error('No se pudo conectar con el servidor del puerto 8000. Comprueba que esté iniciado y permita el acceso desde este frontend (CORS).')
+      throw new Error('No se pudo conectar con la API de monitoreo. Comprueba tu conexión e inténtalo nuevamente.')
     }
     throw error
   } finally {
@@ -288,8 +291,8 @@ function textoHTML(valor) {
     .replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;')
 }
 
-function argumentoHTML(valor) {
-  return textoHTML(JSON.stringify(String(valor)))
+function accionHTML(accion, ...argumentos) {
+  return `data-accion="${accion}" data-argumentos="${textoHTML(JSON.stringify(argumentos))}"`
 }
 
 function mostrarErrorVista(error, reintentar) {

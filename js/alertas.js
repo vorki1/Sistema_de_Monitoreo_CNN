@@ -128,7 +128,7 @@ function renderAlertasSeleccionadas(area, subarea, alertas) {
         <fieldset class="dropdown-filtro">
           <legend>Tipo alarma</legend>
 
-          <button class="dropdown-filtro-btn" onclick="toggleDropdownFiltro('tipo')">
+          <button class="dropdown-filtro-btn" ${accionHTML('toggleDropdownFiltro', 'tipo')}>
             <span id="texto-filtro-tipo">Todos</span>
             <span class="flecha-dropdown">▾</span>
           </button>
@@ -141,7 +141,7 @@ function renderAlertasSeleccionadas(area, subarea, alertas) {
         <fieldset class="dropdown-filtro">
           <legend>Nivel</legend>
 
-          <button class="dropdown-filtro-btn" onclick="toggleDropdownFiltro('nivel')">
+          <button class="dropdown-filtro-btn" ${accionHTML('toggleDropdownFiltro', 'nivel')}>
             <span id="texto-filtro-nivel">Todos</span>
             <span class="flecha-dropdown">▾</span>
           </button>
@@ -163,12 +163,12 @@ function renderAlertasSeleccionadas(area, subarea, alertas) {
 
 function renderOpcionesDropdown(tipoFiltro, opciones) {
   return `
-    <button onclick="seleccionarDropdownFiltro('${tipoFiltro}', '')">
+    <button ${accionHTML('seleccionarDropdownFiltro', tipoFiltro, '')}>
       Todos
     </button>
 
     ${opciones.map(valor => `
-      <button onclick="seleccionarDropdownFiltro(${argumentoHTML(tipoFiltro)}, ${argumentoHTML(valor)})">
+      <button ${accionHTML('seleccionarDropdownFiltro', String(tipoFiltro), String(valor))}>
         ${textoHTML(formatearTextoFiltro(valor))}
       </button>
     `).join('')}
@@ -188,14 +188,14 @@ function renderOpcionesDropdownNivel(opciones) {
   )
 
   return `
-    <button onclick="seleccionarDropdownFiltro('nivel', '')">
+    <button ${accionHTML('seleccionarDropdownFiltro', 'nivel', '')}>
       Todos
     </button>
 
     ${opcionesOrdenadas.map(valor => `
       <button
         class="opcion-nivel-dropdown"
-        onclick="seleccionarDropdownFiltro('nivel', '${valor}')"
+        ${accionHTML('seleccionarDropdownFiltro', 'nivel', valor)}
       >
         <span class="circulo-nivel ${claseCirculoNivel(valor)}"></span>
         ${textoHTML(formatearTextoFiltro(valor))}
@@ -334,7 +334,7 @@ function renderTablaAlertasSistema(alertas) {
   }
 
   const filas = alertas.map(alerta => `
-    <tr class="fila-clickable" tabindex="0" onclick="renderDetalleInstrumento(${argumentoHTML(alerta.Identificador)}, { tipo: 'sistemas', area: ${argumentoHTML(alerta.Area)}, subarea: ${argumentoHTML(alerta.Subarea)}, sistemas: [...SISTEMAS_SELECCIONADOS] })">
+    <tr class="fila-clickable" tabindex="0" ${accionHTML('detalleDesdeSistemas', String(alerta.Identificador), { tipo: 'sistemas', area: String(alerta.Area), subarea: String(alerta.Subarea) })}>
       <td>${textoHTML(alerta.Nombre_TAG || '-')}</td>
       <td>
         <span class="chip-alerta ${claseNivelAlerta(alerta.Nivel_Alerta)}">

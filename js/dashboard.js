@@ -10,7 +10,7 @@ function renderPanelUltimoCiclo() {
   let contenido = '<p role="status">Consultando actualización…</p>'
   if (estado === 'error') {
     contenido = `<p role="alert">${textoHTML(error)}</p>
-      <button class="btn-accion" onclick="actualizarUltimoCicloDashboard()">Reintentar</button>`
+      <button class="btn-accion" data-accion="actualizarUltimoCicloDashboard">Reintentar</button>`
   } else if (estado === 'listo') {
     const ciclo = datos.ultimo_ciclo_exitoso
     contenido = ciclo === null ? '<p>Aún no hay una actualización registrada</p>' : `
@@ -159,7 +159,7 @@ function renderDashboardAlertas(paginaFiltrada = 1) {
             <h2>Estado Operacional de Planta</h2>
             <button
               class="info-button-dashboard"
-              onclick="mostrarInfoAlerta(event, 'GENERAL')"
+              ${accionHTML('mostrarInfoAlerta', 'GENERAL')}
               aria-label="Información general sobre las alertas"
             >
               ?
@@ -178,7 +178,7 @@ function renderDashboardAlertas(paginaFiltrada = 1) {
             </span>
             <div id="ultimo-ciclo-dashboard" aria-live="polite">${renderPanelUltimoCiclo()}</div>
           </article>
-          <button class="btn-accion" onclick="renderDashboard()">Actualizar datos</button>
+          <button class="btn-accion" data-accion="renderDashboard">Actualizar datos</button>
         </div>
       </div>
 
@@ -203,7 +203,7 @@ function renderDashboardAlertas(paginaFiltrada = 1) {
             <h3 id="acceso-todas-alertas-titulo">Todas las alertas</h3>
             <p>Activas y desactivadas de todos los niveles.</p>
           </div>
-          <button type="button" class="btn-accion" onclick="mostrarVista('alertas')">Ver todas las alertas</button>
+          <button type="button" class="btn-accion" ${accionHTML('mostrarVista', 'alertas')}>Ver todas las alertas</button>
         </aside>
 
       </div>
@@ -220,7 +220,7 @@ function renderDashboardAlertas(paginaFiltrada = 1) {
 
             <button
               class="info-button-dashboard info-button-panel"
-              onclick="mostrarInfoAlerta(event, 'TIPOS_ALERTA')"
+              ${accionHTML('mostrarInfoAlerta', 'TIPOS_ALERTA')}
               aria-label="Información sobre los tipos de alerta"
             >
               ?
@@ -231,7 +231,7 @@ function renderDashboardAlertas(paginaFiltrada = 1) {
                 ? `
                   <button
                     class="chip-filtro-dashboard"
-                    onclick="limpiarFiltroDashboard('nivel')"
+                    ${accionHTML('limpiarFiltroDashboard', 'nivel')}
                   >
                     Filtro: ${FILTRO_NIVEL_DASHBOARD} ×
                   </button>
@@ -240,7 +240,7 @@ function renderDashboardAlertas(paginaFiltrada = 1) {
             }
 
             ${subareaSeleccionada ? `
-              <button class="chip-filtro-dashboard" onclick="limpiarFiltroDashboard('subarea')"
+              <button class="chip-filtro-dashboard" ${accionHTML('limpiarFiltroDashboard', 'subarea')}
                 aria-label="Quitar filtro de subárea: ${textoHTML(subareaSeleccionada.etiqueta)}">
                 Subárea: ${textoHTML(subareaSeleccionada.etiqueta)} ×
               </button>` : ''}
@@ -348,7 +348,7 @@ function renderKpiCard(nivel, label, valor, clase) {
   return `
     <article
       class="dashboard-card kpi-card-dashboard ${clase} ${activa}"
-      onclick="filtrarDashboardPorNivel('${nivel}')"
+      ${accionHTML('filtrarDashboardPorNivel', nivel)}
     >
 
       <p>${label}</p>
@@ -357,7 +357,7 @@ function renderKpiCard(nivel, label, valor, clase) {
       </h2>
       <button
         class="info-button-dashboard"
-        onclick="mostrarInfoAlerta(event, '${nivel}')"
+        ${accionHTML('mostrarInfoAlerta', nivel)}
         aria-label="Información sobre ${label}"
       >
         ?
@@ -747,7 +747,7 @@ function abrirModalInfoDashboard(titulo, contenido) {
   modal.innerHTML = `
     <div
       class="modal-info-dashboard-overlay"
-      onclick="cerrarModalInfoDashboard()"
+      data-accion="cerrarModalInfoDashboard"
     ></div>
 
     <div
@@ -765,7 +765,7 @@ function abrirModalInfoDashboard(titulo, contenido) {
 
         <button
           class="modal-info-dashboard-close"
-          onclick="cerrarModalInfoDashboard()"
+          data-accion="cerrarModalInfoDashboard"
           aria-label="Cerrar ventana de información"
         >
           ×
@@ -894,12 +894,7 @@ function renderTablaDashboard(alertas, { vista = 'dashboard' } = {}) {
       <tr
         class="fila-clickable"
         tabindex="0"
-        onclick="
-          renderDetalleInstrumento(
-            ${argumentoHTML(alerta.id)},
-            { tipo: ${argumentoHTML(vista)} }
-          )
-        "
+        ${accionHTML('renderDetalleInstrumento', String(alerta.id), { tipo: String(vista) })}
       >
 
         <td>${textoHTML(alerta.id ?? '—')}</td>
@@ -1018,7 +1013,7 @@ function renderFallasPorSubareaDashboard(grupos) {
               return `
                 <button type="button" class="fila-subarea-dashboard" id="filtro-subarea-dashboard-${index}"
                   data-subarea="${textoHTML(clave)}" aria-pressed="${FILTRO_SUBAREA_DASHBOARD === clave}"
-                  aria-controls="listado-alertas-dashboard" onclick="filtrarDashboardPorSubarea(this)">
+                  aria-controls="listado-alertas-dashboard" data-accion="filtrarDashboardPorSubarea">
 
                   <span>
                     ${textoHTML(grupo.etiqueta)}

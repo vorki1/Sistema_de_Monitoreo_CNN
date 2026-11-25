@@ -26,7 +26,7 @@ async function renderSistemas(area, subarea, seleccion = []) {
 
     app.innerHTML = `
       <p>
-        No se encontró la subárea ${subarea}
+        No se encontró la subárea ${textoHTML(subarea)}
       </p>
     `
 
@@ -40,7 +40,7 @@ async function renderSistemas(area, subarea, seleccion = []) {
 
       <div
         class="overlay-sistemas-mobile"
-        onclick="cerrarPanelSistemas()"
+        data-accion="cerrarPanelSistemas"
       ></div>
 
       <aside class="menu-lateral sistemas-menu">
@@ -48,7 +48,7 @@ async function renderSistemas(area, subarea, seleccion = []) {
         <button
           class="btn-volver flecha-volver"
           type="button"
-          onclick="renderSubareas(${argumentoHTML(area)})"
+          ${accionHTML('renderSubareas', String(area))}
         >
           Volver
         </button>
@@ -61,14 +61,14 @@ async function renderSistemas(area, subarea, seleccion = []) {
 
           <button
             class="btn-accion"
-            onclick="seleccionarTodo(${argumentoHTML(area)}, ${argumentoHTML(subarea)})"
+            ${accionHTML('seleccionarTodo', String(area), String(subarea))}
           >
             Seleccionar todo
           </button>
 
           <button
             class="btn-accion btn-limpiar"
-            onclick="limpiarSeleccion(${argumentoHTML(area)}, ${argumentoHTML(subarea)})"
+            ${accionHTML('limpiarSeleccion', String(area), String(subarea))}
           >
             Limpiar selección
           </button>
@@ -82,12 +82,7 @@ async function renderSistemas(area, subarea, seleccion = []) {
             <button
               class="card-sistema${SISTEMAS_SELECCIONADOS.includes(sistema) ? ' sistema-activo' : ''}"
               data-sistema="${textoHTML(sistema)}"
-              onclick="toggleSistema(
-                ${argumentoHTML(area)},
-                ${argumentoHTML(subarea)},
-                ${argumentoHTML(sistema)},
-                this
-              )"
+              ${accionHTML('toggleSistema', String(area), String(subarea), String(sistema))}
             >
               ${textoHTML(sistema)}
             </button>
@@ -101,7 +96,7 @@ async function renderSistemas(area, subarea, seleccion = []) {
 
         <button
           class="info-button-sistemas"
-          onclick="mostrarInfoSistemas(event)"
+          data-accion="mostrarInfoSistemas"
           aria-label="Información sobre los sistemas"
         >
           ?
@@ -110,7 +105,7 @@ async function renderSistemas(area, subarea, seleccion = []) {
         <button
           class="btn-volver btn-volver-sistema-mobile"
           type="button"
-          onclick="renderSubareas(${argumentoHTML(area)})"
+          ${accionHTML('renderSubareas', String(area))}
         >
           Volver
         </button>
@@ -118,7 +113,7 @@ async function renderSistemas(area, subarea, seleccion = []) {
         <div class="encabezado-sistemas-mobile">
 
           <h2 class="titulo-area">
-            Área ${area}
+            Área ${textoHTML(area)}
           </h2>
 
           <p class="subtitulo-subarea">
@@ -127,7 +122,7 @@ async function renderSistemas(area, subarea, seleccion = []) {
 
           <button
             class="btn-abrir-sistemas"
-            onclick="abrirPanelSistemas()"
+            data-accion="abrirPanelSistemas"
           >
             ☰ Seleccionar sistemas
           </button>
@@ -282,7 +277,7 @@ function abrirModalInfoSistemas(titulo, contenido) {
   modal.innerHTML = `
     <div
       class="modal-info-dashboard-overlay"
-      onclick="cerrarModalInfoSistemas()"
+      data-accion="cerrarModalInfoSistemas"
     ></div>
 
     <div
@@ -300,7 +295,7 @@ function abrirModalInfoSistemas(titulo, contenido) {
 
         <button
           class="modal-info-dashboard-close"
-          onclick="cerrarModalInfoSistemas()"
+          data-accion="cerrarModalInfoSistemas"
           aria-label="Cerrar ventana de información"
         >
           ×

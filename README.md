@@ -1,10 +1,14 @@
 # Frontend de monitoreo CNN
 
-El frontend consulta directamente el backend en `http://localhost:8000`. La URL y el tiempo máximo de consulta se configuran en `js/api.js`. No se leen los archivos de `data/`.
+En desarrollo, el frontend consulta `http://localhost:8000`. En CMP, el navegador usa `/api` sobre el mismo origen HTTPS. Consulta la [auditoría y guía de despliegue](SEGURIDAD_CMP.md) para preparar el servidor privado.
 
-Con el backend iniciado, servir esta carpeta desde un origen permitido por su configuración CORS:
+Con el backend iniciado, instalar los gráficos y servir esta carpeta desde el origen local permitido por CORS.
 
 ```powershell
+npm ci --ignore-scripts
+npm run vendor
+npm ci --ignore-scripts
+npm run vendor
 python -m http.server 5173 --bind 127.0.0.1
 ```
 
@@ -20,7 +24,7 @@ Dashboard, Áreas y Treemap muestran alertas críticas y de emergencia. Las cons
 
 La ficha del instrumento y la selección de sistemas consultan `/alertas/tabla-alertas-instrumentos`, filtrando las alertas activas por instrumento o por área/subárea/sistema. Los errores de alertas se muestran con reintento sin impedir consultar la información ni el histórico del instrumento. Las fechas de alertas sin offset del backend se interpretan como UTC y se muestran en `America/Santiago`. El dashboard muestra el último ciclo exitoso registrado; no hay actualización automática.
 
-El gráfico utiliza ECharts, cargado por el CDN que ya usa `index.html`, por lo que requiere acceso a ese recurso.
+El gráfico carga ECharts desde el mismo origen. La imagen de producción incorpora la versión fijada en `package-lock.json`.
 
 Pruebas de integración de contratos y transformación del histórico, sin dependencias adicionales:
 

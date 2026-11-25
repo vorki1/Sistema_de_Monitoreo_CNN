@@ -14,6 +14,7 @@ function entorno(responder) {
   })
   const contexto = vm.createContext({
     AbortController, setTimeout, clearTimeout,
+    location: { hostname: 'localhost' },
     document: {
       addEventListener: (tipo, iniciar) => { if (tipo === 'DOMContentLoaded') iniciar() },
       getElementById: id => {

@@ -1,0 +1,11 @@
+{
+  "name": "monitoreo-cnn-frontend",
+  "private": true,
+  "scripts": {
+    "vendor": "node -e \"const fs = require('node:fs'); fs.mkdirSync('vendor', {recursive:true}); fs.copyFileSync('node_modules/echarts/dist/echarts.min.js', 'vendor/echarts.min.js')\"",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "echarts": "6.1.0"
+  }
+}

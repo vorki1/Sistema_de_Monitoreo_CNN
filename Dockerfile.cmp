@@ -1,0 +1,13 @@
+FROM node:24-alpine AS graficos
+WORKDIR /build
+COPY package.json package-lock.json ./
+RUN npm ci --ignore-scripts --omit=dev
+
+FROM nginxinc/nginx-unprivileged:1.30.6-alpine
+COPY deploy/cmp.conf.template /etc/nginx/templates/default.conf.template
+COPY index.html /usr/share/nginx/html/
+COPY css/ /usr/share/nginx/html/css/
+COPY js/ /usr/share/nginx/html/js/
+COPY assets/ /usr/share/nginx/html/assets/
+COPY --from=graficos /build/node_modules/echarts/dist/echarts.min.js /usr/share/nginx/html/vendor/
+COPY --from=graficos /build/node_modules/echarts/LICENSE /build/node_modules/echarts/NOTICE /usr/share/nginx/html/vendor/

@@ -17,7 +17,7 @@ async function renderSubareas(area) {
 
   if (!areaEncontrada) {
 
-    app.innerHTML = `<p>No se encontró el área ${area}</p>`
+    app.innerHTML = `<p>No se encontró el área ${textoHTML(area)}</p>`
 
     return
   }
@@ -30,13 +30,13 @@ async function renderSubareas(area) {
         <button
           class="btn-volver flecha-volver"
           type="button"
-          onclick="renderAreas()"
+          data-accion="renderAreas"
         >Volver</button>
 
         <div class="tarjeta-info-menu tarjeta-info-mobile">
 
           <h2>
-            Área ${area}
+            Área ${textoHTML(area)}
           </h2>
 
           <p>
@@ -54,7 +54,7 @@ async function renderSubareas(area) {
 
           <button
             class="info-button-dashboard"
-            onclick="mostrarInfoSubareas(event)"
+            data-accion="mostrarInfoSubareas"
             aria-label="Información sobre las subáreas"
           >
             ?
@@ -66,7 +66,7 @@ async function renderSubareas(area) {
         ${ordenarSubareas(areaEncontrada.subareas).map(item => `
           <button
             class="card-area"
-            onclick="renderSistemas(${argumentoHTML(area)}, ${argumentoHTML(item.subarea)})"
+            ${accionHTML('renderSistemas', String(area), String(item.subarea))}
           >
             ${textoHTML(item.subarea)}
           </button>
@@ -81,7 +81,7 @@ async function renderSubareas(area) {
         <div class="panel-bienvenida tarjeta-info-contenido">
 
           <h2>
-            Área ${area}
+            Área ${textoHTML(area)}
           </h2>
 
           <p>
@@ -224,7 +224,7 @@ function abrirModalInfoSubareas(titulo, contenido) {
   modal.innerHTML = `
     <div
       class="modal-info-dashboard-overlay"
-      onclick="cerrarModalInfoSubareas()"
+      data-accion="cerrarModalInfoSubareas"
     ></div>
 
     <div
@@ -242,7 +242,7 @@ function abrirModalInfoSubareas(titulo, contenido) {
 
         <button
           class="modal-info-dashboard-close"
-          onclick="cerrarModalInfoSubareas()"
+          data-accion="cerrarModalInfoSubareas"
           aria-label="Cerrar ventana de información"
         >
           ×

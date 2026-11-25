@@ -1,0 +1,112 @@
+log_format cmp escape=json
+    '{"fecha":"$time_iso8601","ip":"$remote_addr","certificado":"$ssl_client_fingerprint",'
+    '"verificacion":"$ssl_client_verify","metodo":"$request_method","estado":$status,"duracion":$request_time}';
+
+map "$request_method:$http_origin" $post_externo {
+    default 0;
+    "POST:https://${CMP_HOST}" 0;
+    ~^POST: 1;
+}
+
+map $http_sec_fetch_site $api_origen_externo {
+    default 0;
+    cross-site 1;
+    same-site 1;
+}
+
+map $uri $metodo_api {
+    default "";
+    ~^/api/instrumento/(?:areas|analisis-matriz-a|[1-9][0-9]*(?:/historico)?)$ GET;
+    ~^/api/instrumento/(?:areas/[^/]+/subareas|subareas/[^/]+/sistemas|sistemas/[^/]+/instrumentos)$ GET;
+    ~^/api/alertas/(?:instrumento/[1-9][0-9]*/historial|tipos|tabla-alertas-instrumentos|estadisticas|datos_alertas)?$ GET;
+    /api/matriz/ultimo-ciclo-exitoso GET;
+    ~^/api/asistente/(?:general|instrumento/[1-9][0-9]*)$ POST;
+}
+
+map $uri $consulta_costosa {
+    default "";
+    ~^/asistente/ $ssl_client_fingerprint;
+    ~^/instrumento/[0-9]+/historico/?$ $ssl_client_fingerprint;
+}
+
+limit_req_zone $ssl_client_fingerprint zone=api_cliente:10m rate=10r/s;
+limit_req_zone $server_name zone=api_total:1m rate=40r/s;
+limit_req_zone $consulta_costosa zone=costosas:10m rate=12r/m;
+limit_conn_zone $ssl_client_fingerprint zone=cliente_conexiones:10m;
+
+ssl_protocols TLSv1.2 TLSv1.3;
+resolver 127.0.0.11 valid=15s ipv6=off;
+upstream monitoreo_api {
+    zone monitoreo_api 64k;
+    server fastapi-capstone:8000 resolve;
+}
+
+server {
+    listen 8443 ssl default_server;
+    ssl_reject_handshake on;
+    return 421;
+}
+
+server {
+    listen 8443 ssl;
+    server_name ${CMP_HOST};
+    server_tokens off;
+
+    ssl_certificate /tls/server-chain.pem;
+    ssl_certificate_key /tls/server-key.pem;
+    ssl_client_certificate /tls/client-ca.pem;
+    ssl_crl /tls/client-crl.pem;
+    ssl_verify_client on;
+    ssl_verify_depth 2;
+    ssl_session_tickets off;
+    ssl_session_cache off;
+
+    access_log /dev/stdout cmp;
+    error_log /dev/stderr crit;
+    client_max_body_size 4k;
+    client_header_timeout 10s;
+    client_body_timeout 10s;
+    keepalive_timeout 20s;
+    limit_req_status 429;
+    limit_conn_status 429;
+    limit_conn cliente_conexiones 12;
+    absolute_redirect off;
+
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    add_header Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'" always;
+    add_header X-Content-Type-Options nosniff always;
+    add_header X-Frame-Options DENY always;
+    add_header Cross-Origin-Resource-Policy same-origin always;
+    add_header Referrer-Policy no-referrer always;
+    add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+    add_header Cache-Control "no-store" always;
+
+    root /usr/share/nginx/html;
+
+    location = / { try_files /index.html =404; }
+    location = /index.html { try_files $uri =404; }
+    location ~ ^/(?:css/[^/]+\.css|js/[^/]+\.js|assets/(?:fuentes/)?[^/]+\.(?:png|jpe?g|svg|ttf)|vendor/echarts\.min\.js)$ {
+        try_files $uri =404;
+    }
+
+    location ^~ /api/ {
+        if ($metodo_api = "") { return 404; }
+        if ($request_method != $metodo_api) { return 405; }
+        if ($api_origen_externo) { return 403; }
+        if ($post_externo) { return 403; }
+        limit_req zone=api_cliente burst=24 nodelay;
+        limit_req zone=api_total burst=40 nodelay;
+        limit_req zone=costosas burst=3 nodelay;
+        rewrite ^/api(/.*)$ $1 break;
+        proxy_pass http://monitoreo_api;
+        proxy_set_header Host ${CMP_HOST};
+        proxy_set_header Forwarded "";
+        proxy_set_header X-Forwarded-For "";
+        proxy_set_header X-Forwarded-Proto "";
+        proxy_connect_timeout 5s;
+        proxy_read_timeout 110s;
+        proxy_hide_header Cache-Control;
+    }
+
+    location / { return 404; }
+}

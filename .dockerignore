@@ -1,0 +1,13 @@
+**
+!index.html
+!Dockerfile.cmp
+!package.json
+!package-lock.json
+!css/
+!css/**
+!js/
+!js/**
+!assets/
+!assets/**
+!deploy/
+!deploy/cmp.conf.template

@@ -125,7 +125,7 @@ async function cambiarPaginaTodasAlertas(page) {
   } catch (error) {
     if (!vigente()) return
     contenedor.innerHTML = `<p role="alert">No se pudieron cargar las alertas. ${textoHTML(error.message)}</p>
-      <button class="btn-accion" type="button" onclick="cambiarPaginaTodasAlertas(${page})">Reintentar</button>`
+      <button class="btn-accion" type="button" ${accionHTML('cambiarPaginaTodasAlertas', page)}>Reintentar</button>`
   } finally {
     if (CONSULTA_TODAS_ALERTAS === controller) CONSULTA_TODAS_ALERTAS = null
   }

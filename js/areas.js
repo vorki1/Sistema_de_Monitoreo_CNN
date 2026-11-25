@@ -32,7 +32,7 @@ function renderAreas() {
 
           <button
             class="info-button-dashboard"
-            onclick="mostrarInfoAreas(event)"
+            data-accion="mostrarInfoAreas"
             aria-label="Información sobre las áreas de la planta"
           >
             ?
@@ -44,9 +44,9 @@ function renderAreas() {
         ${areas.map(item => `
           <button
             class="card-area"
-            onclick="renderSubareas(${argumentoHTML(item.area)})"
+            ${accionHTML('renderSubareas', String(item.area))}
           >
-            Área ${item.area}
+            Área ${textoHTML(item.area)}
           </button>
         `).join('')}
 
@@ -293,7 +293,7 @@ function abrirModalInfoAreas(titulo, contenido) {
   modal.innerHTML = `
     <div
       class="modal-info-dashboard-overlay"
-      onclick="cerrarModalInfoAreas()"
+      data-accion="cerrarModalInfoAreas"
     ></div>
 
     <div
@@ -311,7 +311,7 @@ function abrirModalInfoAreas(titulo, contenido) {
 
         <button
           class="modal-info-dashboard-close"
-          onclick="cerrarModalInfoAreas()"
+          data-accion="cerrarModalInfoAreas"
           aria-label="Cerrar ventana de información"
         >
           ×
