@@ -11,3 +11,6 @@ COPY js/ /usr/share/nginx/html/js/
 COPY assets/ /usr/share/nginx/html/assets/
 COPY --from=graficos /build/node_modules/echarts/dist/echarts.min.js /usr/share/nginx/html/vendor/
 COPY --from=graficos /build/node_modules/echarts/LICENSE /build/node_modules/echarts/NOTICE /usr/share/nginx/html/vendor/
+
+COPY --from=graficos /build/node_modules/marked/lib/marked.umd.js /usr/share/nginx/html/vendor/
+COPY --from=graficos /build/node_modules/marked/LICENSE /usr/share/nginx/html/vendor/marked.LICENSE.md

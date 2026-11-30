@@ -867,7 +867,8 @@ function resumirAlertasSubareaDashboard(grupo, catalogo) {
 function generarAlertasTablaDashboard(alertas, ordenar = true) {
   const filas = alertas.map(alerta => ({
     id: alerta.Identificador,
-    sensor: alerta.Nombre_TAG || 'Sin sensor',
+    sensor: alerta.Nombre_TAG || 'Sin TAG disponible',
+    descripcion: alerta.Descripcion || 'Sin descripción disponible',
     equipo: alerta.Sistema || 'Sin equipo',
     tipo: formatearTexto(alerta.Tipo_Alerta),
     nivel: formatearTexto(alerta.Nivel_Alerta),
@@ -897,9 +898,9 @@ function renderTablaDashboard(alertas, { vista = 'dashboard' } = {}) {
         ${accionHTML('renderDetalleInstrumento', String(alerta.id), { tipo: String(vista) })}
       >
 
-        <td>${textoHTML(alerta.id ?? '—')}</td>
         <td>${formatearFechaDashboard(alerta.fecha)}</td>
         <td>${textoHTML(alerta.sensor)}</td>
+        ${mostrarEstado ? `<td class="alerta-descripcion">${textoHTML(alerta.descripcion)}</td>` : ''}
 
         <td>
           <span
@@ -934,9 +935,9 @@ function renderTablaDashboard(alertas, { vista = 'dashboard' } = {}) {
 
           <tr>
 
-            <th scope="col">ID</th>
             <th scope="col">${mostrarEstado ? 'Fecha de inicio' : 'Fecha y hora'}</th>
             <th scope="col">Sensor</th>
+            ${mostrarEstado ? '<th scope="col">Descripción</th>' : ''}
             <th scope="col">Nivel</th>
             <th scope="col">Tipo de alerta</th>
             <th scope="col">Equipo</th>

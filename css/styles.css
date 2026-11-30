@@ -3729,3 +3729,19 @@ button {
 .historial-alertas-card { min-width: 0; }
 .historial-alertas-card select { margin: 12px 0 16px 8px; padding: 8px; font: inherit; }
 .tabla-historial-alertas { min-width: 950px; }
+
+/* El TAG identifica al instrumento; descripción junto a Sensor en Todas las alertas. */
+.dashboard-tabla th:nth-child(1), .dashboard-tabla td:nth-child(1) { width: 22%; }
+.dashboard-tabla th:nth-child(2), .dashboard-tabla td:nth-child(2) { width: 28%; }
+.dashboard-tabla th:nth-child(3), .dashboard-tabla td:nth-child(3) { width: 14%; }
+.dashboard-tabla th:nth-child(4), .dashboard-tabla td:nth-child(4) { width: 18%; }
+.dashboard-tabla th:nth-child(5), .dashboard-tabla td:nth-child(5) { width: 18%; }
+.dashboard-tabla.dashboard-tabla-con-estado { min-width: 1000px; }
+.dashboard-tabla-con-estado th:nth-child(1), .dashboard-tabla-con-estado td:nth-child(1) { width: 14%; }
+.dashboard-tabla-con-estado th:nth-child(2), .dashboard-tabla-con-estado td:nth-child(2) { width: 18%; }
+.dashboard-tabla-con-estado th:nth-child(3), .dashboard-tabla-con-estado td:nth-child(3) { width: 26%; }
+.dashboard-tabla-con-estado th:nth-child(4), .dashboard-tabla-con-estado td:nth-child(4) { width: 10%; }
+.dashboard-tabla-con-estado th:nth-child(5), .dashboard-tabla-con-estado td:nth-child(5) { width: 14%; }
+.dashboard-tabla-con-estado th:nth-child(6), .dashboard-tabla-con-estado td:nth-child(6) { width: 12%; }
+.dashboard-tabla-con-estado th:nth-child(7), .dashboard-tabla-con-estado td:nth-child(7) { width: 6%; }
+.dashboard-tabla .alerta-descripcion { white-space: normal; overflow-wrap: anywhere; }

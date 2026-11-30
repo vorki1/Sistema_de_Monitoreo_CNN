@@ -26,6 +26,8 @@ async function consultarAPI(ruta, { signal, body, timeout = API_CONFIG.timeout }
           : 'revisa los valores enviados.'}` : `Error HTTP ${response.status}`
       const error = new Error(detalle)
       error.status = response.status
+      const conversacionId = response.headers?.get('X-Conversacion-Id')
+      if (/^[A-Za-z0-9_-]{43}$/.test(conversacionId ?? '')) error.conversacionId = conversacionId
       throw error
     }
     const datos = await response.json()
@@ -44,35 +46,24 @@ async function consultarAPI(ruta, { signal, body, timeout = API_CONFIG.timeout }
   }
 }
 
-async function consultarAsistenteInstrumento(id, consulta, soloOperativas = false) {
-  if (!Number.isSafeInteger(id) || id <= 0 || !['estado', 'historial'].includes(consulta)) {
-    throw new Error('Selecciona un instrumento y una consulta válidos.')
+async function consultarAsistenteChat(cuerpo) {
+  if (typeof cuerpo?.mensaje !== 'string' || !cuerpo.mensaje.trim() || cuerpo.mensaje.trim().length > 2000) {
+    throw new Error('Escribe una pregunta de entre 1 y 2000 caracteres.')
   }
-  const datos = await consultarAPI(`/asistente/instrumento/${id}`, {
-    body: { consulta, interpretar: true, ...(soloOperativas && { solo_operativas: true }) },
-    timeout: 100000
-  })
+  const datos = await consultarAPI('/asistente/chat', { body: cuerpo, timeout: 195000 })
   if (typeof datos?.respuesta !== 'string' || !datos.respuesta.trim() ||
-      datos.episodios?.identificador !== id ||
-      datos.episodios.estado !== (consulta === 'estado' ? 'activas' : 'todas')) {
-    throw new Error('El servidor devolvió una respuesta inesperada para esta consulta.')
+      !['respuesta', 'limite_alcanzado'].includes(datos.estado) ||
+      !/^[A-Za-z0-9_-]{43}$/.test(datos.conversacion_id ?? '') ||
+      !Array.isArray(datos.avisos) || datos.avisos.some(aviso => typeof aviso !== 'string') ||
+      (datos.enlaces != null && (!Array.isArray(datos.enlaces) || datos.enlaces.some(enlace =>
+        !Number.isSafeInteger(enlace?.instrumento_id) || enlace.instrumento_id <= 0 ||
+        (enlace.nombre_tag != null && (typeof enlace.nombre_tag !== 'string' || enlace.nombre_tag.length > 255)))))) {
+    throw new Error('El servidor devolvió una respuesta inesperada para el chat.')
   }
-  return datos.respuesta
-}
-
-async function consultarAsistenteGeneral(consulta, soloOperativas = false) {
-  const datos = await consultarAPI('/asistente/general', {
-    body: { consulta, ...(soloOperativas && { solo_operativas: true }) },
-    timeout: 100000
-  })
-  if (typeof datos?.respuesta !== 'string' || !datos.respuesta.trim() || !Array.isArray(datos.alertas) ||
-      datos.alertas.some(alerta => !Number.isSafeInteger(alerta?.id) ||
-        !Number.isSafeInteger(alerta.identificador) || alerta.identificador <= 0 ||
-        !Number.isInteger(alerta.ciclos) || typeof alerta.tipo_alerta !== 'string' ||
-        typeof alerta.nivel_alerta !== 'string')) {
-    throw new Error('El servidor devolvió un listado de alertas inesperado.')
-  }
-  return datos
+  // Proyección explícita: ni la depuración ni datos internos llegan al estado del chat.
+  return { respuesta: datos.respuesta, estado: datos.estado, conversacion_id: datos.conversacion_id,
+    avisos: [...datos.avisos], enlaces: (datos.enlaces ?? []).map(enlace => ({ instrumento_id: enlace.instrumento_id,
+      ...(typeof enlace.nombre_tag === 'string' && enlace.nombre_tag.trim() && { nombre_tag: enlace.nombre_tag.trim() }) })) }
 }
 
 function exigirLista(valor) {

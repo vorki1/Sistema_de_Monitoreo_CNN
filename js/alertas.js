@@ -40,7 +40,7 @@ async function cargarListadoInstrumentos(area, subarea, sistemas, panel) {
       ${renderCampoBusqueda('buscar-instrumento', 'ID, TAG, descripción o sistema')}`
     contenedor.innerHTML = `
       <div class="tabla-wrapper"><table class="tabla-instrumentos">
-        <thead><tr><th>ID</th><th>TAG</th><th>Sistema</th><th>Unidad</th><th>Descripción</th></tr></thead>
+        <thead><tr><th>TAG</th><th>Sistema</th><th>Unidad</th><th>Descripción</th></tr></thead>
         <tbody id="filas-instrumentos"></tbody>
       </table></div><p id="instrumentos-vacios" class="sin-datos" role="status" hidden></p>
       <div id="paginacion-instrumentos"></div>`
@@ -57,7 +57,6 @@ async function cargarListadoInstrumentos(area, subarea, sistemas, panel) {
       const pagina = paginarResultados(filtrados, page)
       filas.innerHTML = pagina.data.map(item => `
         <tr class="fila-clickable" tabindex="0" data-id="${textoHTML(item.Identificador)}">
-          <td>${textoHTML(item.Identificador)}</td>
           <td>${textoHTML(item.Nombre_TAG)}</td>
           <td>${textoHTML(item.Sistema)}</td>
           <td>${textoHTML(item.Unidad_de_Ingenieria ?? '—')}</td>

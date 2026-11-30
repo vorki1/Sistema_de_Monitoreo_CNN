@@ -39,7 +39,8 @@ async function renderDetalleInstrumento(identificador, retorno = null) {
     errorInformacion = error
   }
   if (version !== VERSION_VISTA) return
-  const campos = [['ID', 'Identificador'], ['TAG', 'Nombre_TAG'], ['Descripción', 'Descripcion'],
+  ASISTENTE.actualizarEtiqueta?.(Number(identificador), info?.Nombre_TAG)
+  const campos = [['TAG', 'Nombre_TAG'], ['Descripción', 'Descripcion'],
     ['Área', 'Area'], ['Subárea', 'Subarea'], ['Sistema', 'Sistema'], ['Unidad', 'Unidad_de_Ingenieria']]
   app.innerHTML = `
     <section class="detalle-view">
@@ -53,7 +54,7 @@ async function renderDetalleInstrumento(identificador, retorno = null) {
           <h2 id="titulo-info-instrumento">Información del instrumento</h2>
           <div class="detalle-card detalle-ficha-instrumento">
             ${errorInformacion ? `<p role="alert">${textoHTML(errorInformacion.message)}</p>
-              <p>Instrumento ${textoHTML(identificador)}. Puedes consultar sus alertas guardadas.</p>
+              <p>Puedes consultar las alertas guardadas de este instrumento.</p>
               <button id="reintentar-info-instrumento" class="btn-accion">Reintentar información</button>`
               : `<table class="tabla-detalle"><tbody>${campos.map(([titulo, campo]) =>
                 `<tr><th>${titulo}</th><td>${textoHTML(info[campo] ?? '—')}</td></tr>`).join('')}</tbody></table>`}

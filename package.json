@@ -2,10 +2,11 @@
   "name": "monitoreo-cnn-frontend",
   "private": true,
   "scripts": {
-    "vendor": "node -e \"const fs = require('node:fs'); fs.mkdirSync('vendor', {recursive:true}); fs.copyFileSync('node_modules/echarts/dist/echarts.min.js', 'vendor/echarts.min.js')\"",
+    "vendor": "node -e \"const fs = require('node:fs'); fs.mkdirSync('vendor', {recursive:true}); fs.copyFileSync('node_modules/echarts/dist/echarts.min.js', 'vendor/echarts.min.js'); fs.copyFileSync('node_modules/marked/lib/marked.umd.js', 'vendor/marked.umd.js'); fs.copyFileSync('node_modules/marked/LICENSE', 'vendor/marked.LICENSE.md')\"",
     "test": "node --test"
   },
   "dependencies": {
-    "echarts": "6.1.0"
+    "echarts": "6.1.0",
+    "marked": "18.4.0"
   }
 }

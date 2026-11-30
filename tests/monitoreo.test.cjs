@@ -48,6 +48,7 @@ function entorno(responder = () => ok(ciclo)) {
   const nodos = {}
   const llamadas = []
   const contexto = vm.createContext({ AbortController, setTimeout, clearTimeout, TypeError,
+    ASISTENTE: { actualizarEtiqueta() {} },
     location: { hostname: 'localhost' },
     document: { addEventListener() {}, getElementById: id => nodos[id] || null },
     fetch: (url, opciones) => {
@@ -167,8 +168,8 @@ test('el filtro de subárea distingue áreas homónimas y se combina con el nive
   assert.match(html(), /TAG-EMERGENCIA/)
   assert.doesNotMatch(html(), /TAG-OTRA-AREA|TAG-CERRADO|TAG-PREVENTIVO/)
   assert.deepEqual([...html().matchAll(/<th scope="col">([^<]+)<\/th>/g)].map(match => match[1]),
-    ['ID', 'Fecha y hora', 'Sensor', 'Nivel', 'Tipo de alerta', 'Equipo'])
-  assert.match(html(), /<td>123<\/td>[\s\S]*?<td>[^<]*04-11-2026[^<]*<\/td>[\s\S]*?TAG-CRITICO/)
+    ['Fecha y hora', 'Sensor', 'Nivel', 'Tipo de alerta', 'Equipo'])
+  assert.match(html(), /<td>[^<]*04-11-2026[^<]*<\/td>[\s\S]*?TAG-CRITICO/)
   assert.doesNotMatch(html(), /<td>987<\/td>/)
   assert.match(html(), /Página 1 de 1 · 2 alertas activas/)
   assert.match(html(), /<button class="btn-accion"[^>]* disabled[^>]*>Anterior<\/button>/)
@@ -410,4 +411,19 @@ test('instrumento retirado sigue mostrando historial, muestras y activas', async
   assert.match(e.nodos.app.innerHTML, /Instrumento retirado del catálogo/)
   assert.match(e.nodos.app.innerHTML, /Historial de alertas/)
   assert.deepEqual(Array.from(e.ejecutar('llamadasFicha')), ['muestras', 'activas', 'historial'])
+})
+
+
+test('Todas las alertas incluye descripcion tras Sensor, escapa texto y conserva ID de navegacion', () => {
+  const e = entorno(() => ok())
+  const html = e.ejecutar(`renderTablaDashboard(generarAlertasTablaDashboard([
+    { Identificador: 6425, Nombre_TAG: 'CNN-FIT34627.PV', Descripcion: '<img src=x> Flujo', Nivel_Alerta: 'CRITICO', Alarma_Activa: true }
+  ]), { vista: 'alertas' })`)
+  const columnas = [...html.matchAll(/<th scope="col">([^<]+)<\/th>/g)].map(m => m[1])
+  assert.deepEqual(columnas, ['Fecha de inicio', 'Sensor', 'Descripción', 'Nivel', 'Tipo de alerta', 'Equipo', 'Estado'])
+  assert.match(html, /CNN-FIT34627.PV<\/td>\s*<td class="alerta-descripcion">&lt;img src=x&gt; Flujo/)
+  assert.doesNotMatch(html, /<td>6425<\/td>|<img src=x>/)
+  assert.match(html, /6425/)
+  const sinDescripcion = e.ejecutar(`renderTablaDashboard(generarAlertasTablaDashboard([{ Identificador: 1, Nombre_TAG: 'TAG' }]), { vista: 'alertas' })`)
+  assert.match(sinDescripcion, /Sin descripción disponible/)
 })
