@@ -46,6 +46,69 @@ async function consultarAPI(ruta, { signal, body, timeout = API_CONFIG.timeout }
   }
 }
 
+function proyectarObservacionesAsistente(observaciones, enlaces) {
+  const permitidos = new Map((enlaces ?? []).map(e => [e.instrumento_id, e]))
+  const vistos = new Set()
+  return (Array.isArray(observaciones) ? observaciones : []).slice(0, 50).flatMap(obs => {
+    const enlace = permitidos.get(obs?.instrumento_id)
+    if (!enlace || vistos.has(obs.instrumento_id) || !Array.isArray(obs.mensajes)) return []
+    const mensajes = obs.mensajes.filter(m => typeof m === 'string' && m.trim() && m.length <= 500).slice(0, 6)
+    if (!mensajes.length) return []
+    vistos.add(obs.instrumento_id)
+    return [{ instrumento_id: enlace.instrumento_id, ...(enlace.nombre_tag && { nombre_tag: enlace.nombre_tag }), mensajes }]
+  })
+}
+
+function proyectarTendenciasAsistente(tendencias, enlaces) {
+  const ids = new Set((enlaces ?? []).map(e => e.instrumento_id)), vistos = new Set()
+  return (Array.isArray(tendencias) ? tendencias : []).slice(0, 3).flatMap(t => {
+    const desde = Date.parse(t?.desde), hasta = Date.parse(t?.hasta)
+    if (!ids.has(t?.instrumento_id) || !Number.isFinite(desde) || !Number.isFinite(hasta) || desde >= hasta || hasta-desde > 43200000) return []
+    const clave = `${t.instrumento_id}:${desde}:${hasta}`
+    if (vistos.has(clave)) return []
+    vistos.add(clave)
+    let periodo
+    if (t.periodo != null) {
+      const p = t.periodo
+      if (p.tipo === 'relativo' && Number.isInteger(p.minutos) && p.minutos >= 1 && p.minutos <= 720) {
+        periodo = { tipo:'relativo', minutos:p.minutos }
+      } else if (p.tipo === 'fijo' && Number.isFinite(Date.parse(p.desde)) && Number.isFinite(Date.parse(p.hasta)) &&
+          Date.parse(p.desde) === desde && Date.parse(p.hasta) === hasta) {
+        periodo = { tipo:'fijo', desde:new Date(desde).toISOString(), hasta:new Date(hasta).toISOString() }
+      } else return []
+    }
+    return [{ instrumento_id:t.instrumento_id, desde:new Date(desde).toISOString(), hasta:new Date(hasta).toISOString(),
+      ...(periodo && { periodo }) }]
+  })
+}
+
+async function cargarTendenciaAsistente(id, periodo = {}, opciones = {}) {
+  if (!Number.isSafeInteger(id) || id <= 0 || id > 2147483647) throw new Error('Instrumento inválido.')
+  let parametros
+  if (periodo.desde != null || periodo.hasta != null) {
+    const desde = Date.parse(periodo.desde), hasta = Date.parse(periodo.hasta)
+    if (!Number.isFinite(desde) || !Number.isFinite(hasta) || desde >= hasta || hasta-desde > 43200000 || periodo.minutos != null) throw new Error('Período de tendencia inválido.')
+    parametros = `desde=${encodeURIComponent(new Date(desde).toISOString())}&hasta=${encodeURIComponent(new Date(hasta).toISOString())}`
+  } else {
+    const minutos = periodo.minutos ?? 60
+    if (!Number.isInteger(minutos) || minutos < 1 || minutos > 720) throw new Error('Indica entre 1 y 720 minutos.')
+    parametros = `minutos=${minutos}`
+  }
+  const d = await consultarAPI(`/asistente/instrumento/${id}/tendencia?${parametros}`, opciones)
+  const desde = Date.parse(d?.desde), hasta = Date.parse(d?.hasta)
+  if (d?.instrumento_id !== id || !Number.isFinite(desde) || !Number.isFinite(hasta) || desde >= hasta ||
+      (d.nombre_tag != null && (typeof d.nombre_tag !== 'string' || d.nombre_tag.length > 255)) ||
+      (d.unidad != null && (typeof d.unidad !== 'string' || d.unidad.length > 100)) ||
+      !Array.isArray(d.puntos) || d.puntos.length > 8641 || !Array.isArray(d.avisos) ||
+      d.avisos.some(a => typeof a !== 'string') || d.interpolacion !== 'lineal') throw new Error('La tendencia recibida no tiene un formato válido.')
+  const puntos = d.puntos.map(p => {
+    const fecha = Date.parse(p?.fecha), valor = p?.valor
+    if (!Number.isFinite(fecha) || fecha < desde || fecha > hasta || (valor !== null && !Number.isFinite(valor))) throw new Error('La tendencia contiene puntos inválidos.')
+    return [fecha, valor]
+  }).sort((a,b) => a[0]-b[0])
+  return { instrumento_id:id, nombre_tag:d.nombre_tag, unidad:d.unidad, desde:d.desde, hasta:d.hasta, puntos, avisos:d.avisos }
+}
+
 async function consultarAsistenteChat(cuerpo) {
   if (typeof cuerpo?.mensaje !== 'string' || !cuerpo.mensaje.trim() || cuerpo.mensaje.trim().length > 2000) {
     throw new Error('Escribe una pregunta de entre 1 y 2000 caracteres.')
@@ -60,10 +123,14 @@ async function consultarAsistenteChat(cuerpo) {
         (enlace.nombre_tag != null && (typeof enlace.nombre_tag !== 'string' || enlace.nombre_tag.length > 255)))))) {
     throw new Error('El servidor devolvió una respuesta inesperada para el chat.')
   }
+  if (datos.observaciones != null && !Array.isArray(datos.observaciones)) throw new Error('El servidor devolvió observaciones inesperadas.')
   // Proyección explícita: ni la depuración ni datos internos llegan al estado del chat.
-  return { respuesta: datos.respuesta, estado: datos.estado, conversacion_id: datos.conversacion_id,
-    avisos: [...datos.avisos], enlaces: (datos.enlaces ?? []).map(enlace => ({ instrumento_id: enlace.instrumento_id,
+  const publico = { respuesta: datos.respuesta, estado: datos.estado, conversacion_id: datos.conversacion_id,
+    avisos: [...new Set(datos.avisos.map(aviso => aviso.trim()).filter(Boolean))], enlaces: (datos.enlaces ?? []).map(enlace => ({ instrumento_id: enlace.instrumento_id,
       ...(typeof enlace.nombre_tag === 'string' && enlace.nombre_tag.trim() && { nombre_tag: enlace.nombre_tag.trim() }) })) }
+  const observaciones = proyectarObservacionesAsistente(datos.observaciones, publico.enlaces)
+  const tendencias = proyectarTendenciasAsistente(datos.tendencias, publico.enlaces)
+  return { ...publico, ...(observaciones.length && { observaciones }), ...(tendencias.length && { tendencias }) }
 }
 
 function exigirLista(valor) {

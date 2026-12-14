@@ -3,6 +3,8 @@ let GRAFICO_HISTORICO = null
 let OBSERVADOR_HISTORICO = null
 let PETICION_HISTORICO = null
 let CONSULTA_HISTORICO = 0
+let TEMPORIZADOR_HISTORICO = null
+let RELOJ_HISTORICO = null
 let PETICION_HISTORIAL_ALERTAS = null
 let CONSULTA_HISTORIAL_ALERTAS = 0
 
@@ -13,6 +15,11 @@ function limpiarHistorialAlertas() {
 }
 
 function limpiarGraficoHistorico() {
+  if (typeof ESTADISTICAS_INSTRUMENTO !== 'undefined') ESTADISTICAS_INSTRUMENTO.limpiar()
+  clearInterval(RELOJ_HISTORICO)
+  RELOJ_HISTORICO = null
+  clearTimeout(TEMPORIZADOR_HISTORICO)
+  TEMPORIZADOR_HISTORICO = null
   CONSULTA_HISTORICO++
   PETICION_HISTORICO?.abort()
   PETICION_HISTORICO = null
@@ -62,7 +69,7 @@ async function renderDetalleInstrumento(identificador, retorno = null) {
         </section>
         <section class="detalle-panel" aria-labelledby="titulo-alertas-activas">
           <div class="detalle-alertas-titulo">
-            <h2 id="titulo-alertas-activas">${soloOperativas ? 'Alertas críticas y de emergencia activas' : 'Alertas activas asociadas'}</h2>
+            <h2 id="titulo-alertas-activas">Alertas activas del instrumento</h2>
             <span id="conteo-alertas-activas" class="detalle-alertas-conteo" hidden></span>
           </div>
           <div class="detalle-alertas-contenido" role="region" aria-labelledby="titulo-alertas-activas" tabindex="0">
@@ -71,13 +78,18 @@ async function renderDetalleInstrumento(identificador, retorno = null) {
         </section>
       </div>
       <article class="detalle-card historico-card">
-        <h2>Histórico del instrumento</h2>
-        <form id="formulario-historico" class="controles-historico">
-          <label for="minutos-historico">Últimos minutos</label>
-          <input id="minutos-historico" type="number" min="1" max="720" step="1" value="60" required>
-          <button class="btn-accion" type="submit">Consultar</button>
-        </form>
-        <p id="estado-historico" role="status" aria-live="polite"></p>
+        <div class="historico-encabezado">
+          <div><h2>Histórico del instrumento</h2><p class="historico-fuente">Datos extraídos de Metris</p></div>
+          <form id="formulario-historico" class="controles-historico">
+            <div class="historico-periodos" role="group" aria-label="Período del gráfico">
+              ${[[15,'15 min'],[60,'1 hora'],[360,'6 horas'],[720,'12 horas']].map(([valor,texto]) =>
+                `<button class="historico-periodo" type="button" data-periodo-historico="${valor}" aria-pressed="${valor === 60}">${texto}</button>`).join('')}
+              <button id="ver-deteccion-alerta" class="historico-periodo" type="button" data-periodo-historico="deteccion" aria-pressed="false" disabled title="Consultando alertas del instrumento">Detección de la alerta</button>
+            </div>
+            <input id="minutos-historico" type="hidden" value="60">
+          </form>
+        </div>
+        <div id="estado-historico" role="status" aria-live="polite"></div>
         <div id="grafico-historico" class="grafico-historico" role="img" aria-label="Histórico del instrumento" hidden></div>
       </article>
       <article class="detalle-card historial-alertas-card" id="historial-alertas-instrumento"
@@ -94,15 +106,42 @@ async function renderDetalleInstrumento(identificador, retorno = null) {
         <div id="contenido-historial-alertas" aria-live="polite"></div>
       </article>
     </section>`
-  document.getElementById('formulario-historico').onsubmit = event => {
-    event.preventDefault()
-    actualizarHistoricoInstrumento(identificador, info?.Unidad_de_Ingenieria)
+  if (!errorInformacion && typeof iniciarEditorInstrumento === 'function') {
+    iniciarEditorInstrumento(identificador, info, actual => {
+      Object.assign(info, actual)
+      GRAFICO_HISTORICO?.setOption({ yAxis: { name: actual.Unidad_de_Ingenieria || '' },
+        tooltip: { valueFormatter: valor => `${valor ?? 'Sin dato'} ${actual.Unidad_de_Ingenieria || ''}` } })
+      // El análisis de navegación también cambia al mover un instrumento.
+      cargarDatosBase().then(base => { DATOS_APP = base }).catch(() => {
+        const aviso = document.querySelector('.instrumento-pie [role="status"]')
+        if (aviso) aviso.textContent = 'Cambios guardados. Recarga la página para actualizar la navegación.'
+      })
+    })
   }
+  iniciarControlesHistorico(identificador, info)
   const reintentarInfo = document.getElementById('reintentar-info-instrumento')
   if (reintentarInfo) reintentarInfo.onclick = () => renderDetalleInstrumento(identificador, retorno)
   actualizarHistoricoInstrumento(identificador, info?.Unidad_de_Ingenieria)
-  cargarAlertasDetalleInstrumento(identificador, soloOperativas)
+  cargarAlertasDetalleInstrumento(identificador)
   iniciarHistorialAlertasInstrumento(identificador)
+  if (typeof DETECCION_ALERTA !== 'undefined') DETECCION_ALERTA.preparar(identificador)
+}
+
+function iniciarControlesHistorico(id, info) {
+  const form = document.getElementById('formulario-historico')
+  const input = document.getElementById('minutos-historico')
+  if (!form || !input) return
+  form.onclick = event => {
+    const boton = event.target.closest('[data-periodo-historico]')
+    if (!boton || boton.disabled) return
+    const periodo = boton.dataset.periodoHistorico
+    if (periodo !== 'deteccion' && ![15,60,360,720].includes(Number(periodo))) return
+    form.querySelectorAll('[data-periodo-historico]').forEach(b => b.setAttribute('aria-pressed',String(b === boton)))
+    if (periodo === 'deteccion') return DETECCION_ALERTA.mostrar(id, info?.Unidad_de_Ingenieria)
+    input.value = periodo
+    return actualizarHistoricoInstrumento(id, info?.Unidad_de_Ingenieria)
+  }
+  form.onsubmit = event => event.preventDefault()
 }
 
 function iniciarHistorialAlertasInstrumento(id) {
@@ -163,25 +202,25 @@ async function cargarHistorialAlertasFicha(id, estado = 'cerradas', page = 1) {
   }
 }
 
-async function cargarAlertasDetalleInstrumento(id, soloOperativas = false) {
+async function cargarAlertasDetalleInstrumento(id) {
   const contenedor = document.getElementById('alertas-detalle-instrumento')
   if (!contenedor) return
   contenedor.textContent = 'Cargando alertas activas…'
   try {
-    const alertas = await cargarTablaAlertas({ soloOperativas })
+    const alertas = await cargarTablaAlertas({ soloOperativas:false })
     if (!contenedor.isConnected) return
     const activas = alertas.filter(alerta =>
-      alerta.Alarma_Activa && String(alerta.Identificador) === String(id) &&
-      (!soloOperativas || esAlertaOperativa(alerta))
+      alerta.Alarma_Activa && String(alerta.Identificador) === String(id)
     )
     contenedor.innerHTML = renderAlertasInstrumento(activas)
+    if (typeof ESTADISTICAS_INSTRUMENTO !== 'undefined') ESTADISTICAS_INSTRUMENTO.pintar()
     const conteo = document.getElementById('conteo-alertas-activas')
     conteo.textContent = `${activas.length} alertas`
     conteo.hidden = activas.length <= 1
   } catch (error) {
     if (!contenedor.isConnected) return
     contenedor.innerHTML = `<p role="alert">${textoHTML(error.message)}</p><button class="btn-accion">Reintentar alertas</button>`
-    contenedor.querySelector('button').onclick = () => cargarAlertasDetalleInstrumento(id, soloOperativas)
+    contenedor.querySelector('button').onclick = () => cargarAlertasDetalleInstrumento(id)
   }
 }
 
@@ -234,48 +273,87 @@ function actualizarTemaGraficoHistorico() {
   })
 }
 
-async function actualizarHistoricoInstrumento(id, unidad) {
+function iniciarRelojHistorico(minutos, consulta, contenedor, id) {
+  clearInterval(RELOJ_HISTORICO)
+  const avanzar = () => {
+    if (consulta !== CONSULTA_HISTORICO || !contenedor.isConnected) {
+      clearInterval(RELOJ_HISTORICO)
+      RELOJ_HISTORICO = null
+      return
+    }
+    if (!GRAFICO_HISTORICO || contenedor.hidden) return
+    const ahora = Date.now()
+    // Mover solo la vista: los puntos recibidos conservan fecha y valor.
+    GRAFICO_HISTORICO.setOption({xAxis:{min:ahora-minutos*60000,max:ahora},
+      series:[{markLine:typeof DETECCION_ALERTA !== 'undefined' ? DETECCION_ALERTA.marca(id,ahora-minutos*60000,ahora) : {data:[]}}]})
+  }
+  avanzar()
+  RELOJ_HISTORICO = setInterval(avanzar,1000)
+}
+
+async function actualizarHistoricoInstrumento(id, unidad, automatico = false, minutosActivos = null) {
   const input = document.getElementById('minutos-historico')
-  if (!input || !input.reportValidity()) return
-  const minutos = Number(input.value)
-  limpiarGraficoHistorico()
+  if (!input || (!automatico && !input.reportValidity())) return
+  const minutos = automatico ? minutosActivos : Number(input.value)
+  if (!automatico) limpiarGraficoHistorico()
+  clearTimeout(TEMPORIZADOR_HISTORICO)
+  TEMPORIZADOR_HISTORICO = null
   const consulta = CONSULTA_HISTORICO
   const estado = document.getElementById('estado-historico')
   const contenedor = document.getElementById('grafico-historico')
-  contenedor.hidden = true
-  estado.textContent = 'Cargando histórico…'
+  if (!automatico) {
+    contenedor.hidden = true
+    estado.hidden = false
+    estado.textContent = 'Cargando histórico…'
+  }
   const controller = new AbortController()
   PETICION_HISTORICO = controller
   try {
     const muestras = await cargarHistoricoInstrumento(id, minutos, { signal: controller.signal })
     if (consulta !== CONSULTA_HISTORICO || !contenedor.isConnected) return
     const puntos = normalizarHistorico(muestras)
-    if (!puntos.length || !puntos.some(([, valor]) => valor !== null)) {
-      if (muestras.length && !puntos.length) throw new Error('El histórico recibido no contiene muestras con el formato esperado (x, y).')
-      estado.textContent = 'No hay muestras disponibles para este intervalo.'
-      return
-    }
+    if (muestras.length && !puntos.length) throw new Error('El histórico recibido no contiene muestras con el formato esperado (x, y).')
+    if (typeof ESTADISTICAS_INSTRUMENTO !== 'undefined') ESTADISTICAS_INSTRUMENTO.actualizar(id,puntos,unidad,puntos[0]?.[0],puntos.at(-1)?.[0])
     if (!window.echarts) throw new Error('No se pudo cargar la biblioteca del gráfico. Comprueba tu conexión y vuelve a consultar.')
     contenedor.hidden = false
-    GRAFICO_HISTORICO = echarts.init(contenedor)
+    const ultimo = puntos.findLast(([, valor]) => valor !== null)
+    const marcador = {silent:true,symbol:'circle',symbolSize:6,label:{show:false},data:ultimo ? [{coord:ultimo}] : []}
+    const marcaDeteccion = typeof DETECCION_ALERTA !== 'undefined' ? DETECCION_ALERTA.marca(id,Date.now()-minutos*60000,Date.now()) : {data:[]}
+    const nuevo = !GRAFICO_HISTORICO
+    if (nuevo) GRAFICO_HISTORICO = echarts.init(contenedor)
     const formatoFecha = valor => new Date(valor).toLocaleString('es-CL', { timeZone: 'America/Santiago' })
-    GRAFICO_HISTORICO.setOption({
+    if (nuevo) GRAFICO_HISTORICO.setOption({
       animation: false,
       tooltip: { trigger: 'axis', renderMode: 'richText', axisPointer: { type: 'cross' }, valueFormatter: valor => `${valor ?? 'Sin dato'} ${unidad || ''}` },
       grid: { left: 65, right: 30, top: 50, bottom: 85, containLabel: true },
-      xAxis: { type: 'time', axisLabel: { formatter: valor => new Date(valor).toLocaleTimeString('es-CL', { timeZone: 'America/Santiago' }) } },
+      xAxis: { type: 'time', splitNumber: 4, axisLabel: { hideOverlap: true, fontSize: 11, formatter: valor => new Date(valor).toLocaleTimeString('es-CL', { timeZone: 'America/Santiago', hour: '2-digit', minute: '2-digit', hour12: false }) } },
       yAxis: { type: 'value', scale: true, name: unidad || '' },
+      graphic:{id:'sin-datos',type:'text',left:'center',top:'middle',silent:true,invisible:Boolean(ultimo),style:{text:'Sin datos disponibles',fill:'#9aabbc',font:'14px sans-serif'}},
       dataZoom: [{ type: 'inside' }, { type: 'slider', bottom: 10, labelFormatter: formatoFecha }],
-      series: [{ name: 'Valor', type: 'line', showSymbol: puntos.length === 1, connectNulls: false, data: puntos }]
+      series: [{ name: 'Valor', type: 'line', showSymbol: puntos.length === 1, connectNulls: false, data: puntos, markPoint: marcador, markLine: marcaDeteccion }]
     })
-    actualizarTemaGraficoHistorico()
-    OBSERVADOR_HISTORICO = new ResizeObserver(() => GRAFICO_HISTORICO?.resize())
-    OBSERVADOR_HISTORICO.observe(contenedor)
-    estado.textContent = `${puntos.length} muestras · últimos ${minutos} minutos · hora de Chile.`
+    else GRAFICO_HISTORICO.setOption({graphic:{id:'sin-datos',invisible:Boolean(ultimo)},series:[{data:puntos,showSymbol:puntos.length===1,markPoint:marcador,markLine:marcaDeteccion}]})
+    if (nuevo) {
+      actualizarTemaGraficoHistorico()
+      OBSERVADOR_HISTORICO = new ResizeObserver(() => GRAFICO_HISTORICO?.resize())
+      OBSERVADOR_HISTORICO.observe(contenedor)
+      iniciarRelojHistorico(minutos, consulta, contenedor, id)
+    }
+    estado.textContent = ''
+    estado.hidden = true
   } catch (error) {
     if (consulta !== CONSULTA_HISTORICO || controller.signal.aborted) return
-    contenedor.hidden = true
-    estado.textContent = `No se pudo cargar el histórico: ${error.message} Pulsa Consultar para reintentar.`
+    if (typeof ESTADISTICAS_INSTRUMENTO !== 'undefined') ESTADISTICAS_INSTRUMENTO.error(id)
+    if (!GRAFICO_HISTORICO) contenedor.hidden = true
+    estado.hidden = false
+    estado.textContent = `No se pudo actualizar el histórico: ${error.message}${GRAFICO_HISTORICO ? ' Se conserva la última lectura recibida.' : ''} Se reintentará automáticamente.`
+  } finally {
+    if (consulta === CONSULTA_HISTORICO && contenedor.isConnected && !controller.signal.aborted) {
+      PETICION_HISTORICO = null
+      TEMPORIZADOR_HISTORICO = setTimeout(() => {
+        if (consulta === CONSULTA_HISTORICO && contenedor.isConnected) return actualizarHistoricoInstrumento(id, unidad, true, minutos)
+      }, 1000)
+    }
   }
 }
 
@@ -297,7 +375,7 @@ function obtenerAlertasPorInstrumento(identificador) {
 
 function renderAlertasInstrumento(alertas) {
   if (!alertas.length) {
-    return '<div class="sin-datos-detalle">No hay alertas activas para esta vista del instrumento.</div>'
+    return '<div class="sin-datos-detalle">No hay alertas activas registradas para este instrumento.</div>'
   }
 
   return `
@@ -315,7 +393,7 @@ function renderAlertasInstrumento(alertas) {
             </header>
             <h3${congelada ? ' class="titulo-alerta-congelada"' : ''}>${congelada || textoHTML(formatearTexto(tipo))}</h3>
             <p class="alerta-detalle-descripcion">${obtenerDescripcionTipoAlerta(tipo)}</p>
-            <p class="alerta-detalle-prioridad"><strong>Prioridad de revisión</strong> ${obtenerDescripcionNivelAlerta(nivel)}</p>
+            ${index === 0 ? `<div class="alerta-estadisticas" data-estadisticas-instrumento="${textoHTML(alerta.Identificador)}"><strong class="alerta-estadisticas-titulo">Estadísticas del período consultado</strong><p class="alerta-estadisticas-nota">Consultando la tendencia…</p></div>` : ''}
             <dl class="alerta-detalle-datos">
               <div>
                 <dt>Inicio</dt>

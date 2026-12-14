@@ -9,6 +9,18 @@ const ok = (respuesta = 'Respuesta', extra = {}) => ({ ok: true, json: async () 
   respuesta, estado: 'respuesta', conversacion_id: ID, avisos: [], ...extra
 }) })
 
+test('los avisos vacíos o repetidos no generan viñetas sin texto al recibir o recuperar sesión', async () => {
+  const e = entorno(() => ok('Lectura', { avisos: ['', '  ', ' La curva se actualiza. ', 'La curva se actualiza.'] }))
+  await e.enviar('tendencia')
+  assert.doesNotMatch(e.nodo('mensajes').innerHTML, /<li>\s*<\/li>/)
+  const guardado=JSON.parse(e.almacen.get('monitoreo.chat.v1'))
+  assert.deepEqual(guardado.turnos[0].resultado.avisos,['La curva se actualiza.'])
+  guardado.turnos[0].resultado.avisos=['','  ']
+  e.almacen.set('monitoreo.chat.v1',JSON.stringify(guardado))
+  const restaurado=entorno(() => ok(),e.almacen)
+  assert.doesNotMatch(restaurado.nodo('mensajes').innerHTML,/Ten en cuenta/)
+})
+
 function entorno(responder, almacen = new Map()) {
   const temporizadores = new Map()
   let secuencia = 0
@@ -41,7 +53,7 @@ function entorno(responder, almacen = new Map()) {
     fetch: async (url, opciones) => { llamadas.push({ url, opciones }); return responder(url, opciones) }
   })
   vm.runInContext(readFileSync(join(__dirname, '../vendor/marked.umd.js'), 'utf8'), contexto)
-  for (const archivo of ['api', 'asistente_markdown', 'asistente']) vm.runInContext(readFileSync(join(__dirname, `../js/${archivo}.js`), 'utf8'), contexto)
+  for (const archivo of ['api', 'asistente_markdown', 'tendencias_chat', 'asistente']) vm.runInContext(readFileSync(join(__dirname, `../js/${archivo}.js`), 'utf8'), contexto)
   const ejecutar = codigo => vm.runInContext(codigo, contexto)
   const nodo = nombre => nodos.get(`asistente-${nombre}`)
   nodo('panel').hidden = true
@@ -437,4 +449,378 @@ test('sin TAG muestra una etiqueta honesta sin reemplazarlo por el ID', async ()
   const e = entorno(() => ok('Sin etiqueta', { enlaces: [{ instrumento_id: 999 }] }))
   await e.enviar('Consultar')
   assert.match(e.nodo('mensajes').innerHTML, /data-instrumento="999">Sin TAG disponible/)
+})
+
+
+test('bienvenida local al abrir un chat vacio no llama a la API ni crea memoria', () => {
+  const e = entorno(() => { throw new Error('No debe consultar') })
+  e.nodo('abrir').onclick()
+  assert.match(e.nodo('mensajes').innerHTML, /Hola, soy tu asistente de monitoreo/)
+  assert.equal(e.llamadas.length, 0)
+  assert.equal(e.almacen.size, 0)
+  e.nodo('cerrar').onclick()
+  e.nodo('abrir').onclick()
+  assert.equal(e.llamadas.length, 0)
+  assert.equal((e.nodo('mensajes').innerHTML.match(/asistente-bienvenida/g) ?? []).length, 1)
+})
+
+test('la bienvenida desaparece al conversar y vuelve al iniciar una conversacion nueva', async () => {
+  const e = entorno(() => ok('Respuesta real'))
+  e.nodo('abrir').onclick()
+  await e.enviar('Consulta de alertas')
+  assert.doesNotMatch(e.nodo('mensajes').innerHTML, /asistente-bienvenida/)
+  assert.match(e.nodo('mensajes').innerHTML, /Respuesta real/)
+  e.nodo('nueva').onclick()
+  assert.match(e.nodo('mensajes').innerHTML, /asistente-bienvenida/)
+  assert.equal(e.llamadas.length, 1)
+  const datos = JSON.parse(e.almacen.get('monitoreo.chat.v1'))
+  assert.deepEqual(datos.turnos, [])
+  assert.equal(datos.id, null)
+})
+
+test('conserva y restaura los 50 enlaces ordenados sin recortarlos a veinte', async () => {
+  const enlaces = Array.from({ length: 50 }, (_, i) => ({ instrumento_id: i + 1, nombre_tag: 'TAG-' + (i + 1) }))
+  const e = entorno(() => ok('Coincidencia principal y otras relacionadas', { enlaces }))
+  await e.enviar('Buscar instrumentos relacionados')
+  const guardado = JSON.parse(e.almacen.get('monitoreo.chat.v1'))
+  assert.equal(guardado.turnos[0].resultado.enlaces.length, 50)
+  assert.equal(guardado.turnos[0].resultado.enlaces[0].nombre_tag, 'TAG-1')
+  assert.equal(guardado.turnos[0].resultado.enlaces[49].nombre_tag, 'TAG-50')
+  assert.equal((e.nodo('mensajes').innerHTML.match(/data-instrumento=/g) || []).length, 50)
+  const restaurado = entorno(() => ok(), e.almacen)
+  assert.equal((restaurado.nodo('mensajes').innerHTML.match(/data-instrumento=/g) || []).length, 50)
+})
+
+test('los TAG verificados enlazan dentro del texto y código y se repiten en el listado', async () => {
+  const tag='CNN-3400-BallMill_1.RUN'
+  const e=entorno(() => ok('Molino: `'+tag+'`. También '+tag+'; desconocido CNN-FAKE.RUN.',
+    { enlaces:[{instrumento_id:9329,nombre_tag:tag}] }))
+  await e.enviar('¿Están en servicio?')
+  const html=e.nodo('mensajes').innerHTML
+  assert.equal((html.match(/data-instrumento="9329"/g)||[]).length,3)
+  assert.ok(html.includes('<code>'+tag+'</code></a>'))
+  assert.ok(!html.includes('data-instrumento="undefined"'))
+  assert.ok(html.includes('CNN-FAKE.RUN'))
+})
+
+test('enlaces de TAG no permiten URL del modelo, coincidencias parciales ni ID ambiguo', async () => {
+  const e=entorno(() => ok('`TAG.RUN` TAG.RUN.EXTRA [TAG.RUN](javascript:alert(1))',
+    {enlaces:[{instrumento_id:1,nombre_tag:'TAG.RUN'},{instrumento_id:2,nombre_tag:'TAG.RUN'}]}))
+  await e.enviar('Consultar')
+  const html=e.nodo('mensajes').innerHTML
+  assert.ok(!html.includes('href="javascript:'))
+  const respuesta=html.split('asistente-respuesta')[1].split('</div>')[0]
+  assert.ok(!respuesta.includes('data-instrumento='))
+})
+
+
+test('observaciones aparecen debajo de Ver instrumentos y enlazan la ficha verificada', async () => {
+  const e = entorno(() => ok('Instrumento revisado', {
+    enlaces: [{ instrumento_id: 7, nombre_tag: 'CNN-LIT123.PV' }],
+    observaciones: [{ instrumento_id: 7, nombre_tag: 'ETIQUETA AJENA', mensajes: ['El TAG indica nivel y la descripción indica flujo.'] }]
+  }))
+  await e.enviar('Revisa este instrumento')
+  const html = e.nodo('mensajes').innerHTML
+  assert.ok(html.indexOf('<h4>Observaciones</h4>') > html.indexOf('Ver instrumentos'))
+  assert.equal((html.match(/data-instrumento="7"/g) || []).length, 2)
+  assert.ok(!html.includes('ETIQUETA AJENA'))
+  await e.nodo('mensajes').onclick({ target: { closest: selector => selector === 'a[data-instrumento]' ? { dataset: { instrumento: '7' } } : null }, preventDefault() {} })
+  assert.deepEqual(e.abiertas, [7])
+})
+
+test('sin inconsistencias no muestra Observaciones y sesiones previas siguen funcionando', async () => {
+  for (const observaciones of [undefined, [], [{ instrumento_id: 99, mensajes: ['Fuera de alcance'] }]]) {
+    const e = entorno(() => ok('Sin inconsistencias', { enlaces: [{ instrumento_id: 7, nombre_tag: 'TAG-7' }], observaciones }))
+    await e.enviar('Consulta')
+    assert.ok(!e.nodo('mensajes').innerHTML.includes('<h4>Observaciones</h4>'))
+  }
+})
+
+test('observaciones escapan HTML y se conservan como campos públicos al restaurar sesión', async () => {
+  const almacen = new Map()
+  const e = entorno(() => ok('Respuesta', {
+    enlaces: [{ instrumento_id: 7, nombre_tag: 'TAG-7' }],
+    observaciones: [{ instrumento_id: 7, mensajes: ['<script>alert(1)</script>', 'Revisar unidad.'], secreto: 'NO GUARDAR' }]
+  }), almacen)
+  await e.enviar('Consulta')
+  assert.ok(e.nodo('mensajes').innerHTML.includes('&lt;script&gt;'))
+  assert.ok(!e.nodo('mensajes').innerHTML.includes('<script>'))
+  assert.ok(!almacen.get('monitoreo.chat.v1').includes('NO GUARDAR'))
+  const restaurado = entorno(() => ok(), almacen)
+  assert.ok(restaurado.nodo('mensajes').innerHTML.includes('<h4>Observaciones</h4>'))
+  assert.ok(restaurado.nodo('mensajes').innerHTML.includes('Revisar unidad.'))
+})
+
+test('observaciones acotan instrumentos y mensajes sin aceptar referencias fuera de enlaces', async () => {
+  const enlaces = Array.from({length:50}, (_,i) => ({ instrumento_id:i+1, nombre_tag:'TAG-'+(i+1) }))
+  const observaciones = Array.from({length:60}, (_,i) => ({ instrumento_id:i+1, mensajes:Array(10).fill('Revisar') }))
+  const e = entorno(() => ok('Respuesta', { enlaces, observaciones }))
+  await e.enviar('Consulta')
+  const guardado = JSON.parse(e.almacen.get('monitoreo.chat.v1')).turnos[0].resultado.observaciones
+  assert.equal(guardado.length,50)
+  assert.equal(guardado[0].mensajes.length,6)
+})
+
+
+const serieTendencia = (extra = {}) => ({ instrumento_id:42, nombre_tag:'TAG-42', unidad:'%',
+  desde:'2026-12-01T12:00:00Z', hasta:'2026-12-01T13:00:00Z', interpolacion:'lineal', avisos:[],
+  puntos:[{fecha:'2026-12-01T12:00:00Z',valor:-2},{fecha:'2026-12-01T12:20:00Z',valor:null},{fecha:'2026-12-01T13:00:00Z',valor:0}], ...extra })
+const abrirTendencia = e => (e.nodo('panel').hidden=false, e.ejecutar('TENDENCIAS_CHAT.alternar(0, {enlaces:[{instrumento_id:42,nombre_tag:"TAG-42"}],tendencias:[{instrumento_id:42,desde:"2026-12-01T12:00:00Z",hasta:"2026-12-01T13:00:00Z"}]})'))
+
+test('tendencia se consulta al abrir, conserva cero y huecos y no guarda series en sesión', async () => {
+  const e=entorno(url => url.includes('/tendencia?') ? {ok:true,json:async()=>serieTendencia()} : ok('Instrumento',{enlaces:[{instrumento_id:42,nombre_tag:'TAG-42'}]}))
+  await e.enviar('Dame la tendencia de TAG-42')
+  assert.equal(e.llamadas.length,1)
+  assert.match(e.nodo('mensajes').innerHTML,/Ver tendencia/)
+  e.ejecutar('globalThis.opcionesGrafico=[];globalThis.eliminados=0;globalThis.echarts={init:()=>({setOption:o=>opcionesGrafico.push(o),dispose:()=>eliminados++})}')
+  await abrirTendencia(e)
+  assert.match(e.llamadas[1].url,/instrumento\/42\/tendencia\?desde=/)
+  assert.equal(e.ejecutar('opcionesGrafico[0].series[0].connectNulls'),false)
+  assert.deepEqual(Array.from(e.ejecutar('opcionesGrafico[0].series[0].data.map(p=>p[1])')),[-2,null,0])
+  assert.doesNotMatch([...e.almacen.values()].join(''),/puntos|2026-12-01T12:20/)
+  e.ejecutar('TENDENCIAS_CHAT.cerrar()')
+  assert.equal(e.ejecutar('eliminados'),1)
+  assert.equal(e.elementos.get('tendencia-0-42-panel').hidden,true)
+})
+
+test('tendencia usa el período analizado y descarta una respuesta después de cerrar', async () => {
+  let resolver
+  const e=entorno(()=>new Promise(r=>{resolver=r}))
+  e.nodo('panel').hidden=false
+  const pendiente=e.ejecutar('TENDENCIAS_CHAT.alternar(0,{enlaces:[{instrumento_id:42}],tendencias:[{instrumento_id:42,desde:"2026-12-01T09:00:00-03:00",hasta:"2026-12-01T10:00:00-03:00"}]})')
+  assert.match(e.llamadas[0].url,/desde=2026-12-01T12%3A00%3A00.000Z/)
+  e.ejecutar('TENDENCIAS_CHAT.cerrar()')
+  assert.equal(e.llamadas[0].opciones.signal.aborted,true)
+  resolver({ok:true,json:async()=>serieTendencia()})
+  await pendiente
+  assert.equal(e.elementos.get('tendencia-0-42-panel').hidden,true)
+  assert.equal(e.elementos.get('tendencia-0-42-grafico').hidden,true)
+})
+
+test('serie vacía y fallo de red tienen mensajes distintos sin gráfico inventado', async () => {
+  const e=entorno(()=>({ok:true,json:async()=>serieTendencia({puntos:[]})}))
+  e.ejecutar('globalThis.opcionesVacio=[];globalThis.echarts={init:()=>({setOption:o=>opcionesVacio.push(o),dispose:()=>{}})}')
+  await abrirTendencia(e)
+  assert.equal(e.elementos.get('tendencia-0-42-grafico').hidden,false)
+  assert.equal(e.ejecutar('opcionesVacio[0].graphic.invisible'),false)
+  assert.equal(e.ejecutar('opcionesVacio[0].graphic.style.text'),'Sin datos disponibles')
+  assert.equal(e.ejecutar('opcionesVacio[0].series[0].data.length'),0)
+  const fallo=entorno(()=>{throw new TypeError('red')})
+  await abrirTendencia(fallo)
+  assert.match(fallo.elementos.get('tendencia-0-42-estado').textContent,/No se pudo cargar.*automáticamente/)
+})
+
+test('cliente rechaza instrumentos ajenos y puntos inválidos', async () => {
+  for (const extra of [{instrumento_id:99},{puntos:[{fecha:'2026-12-01T12:00:00Z',valor:'3'}]},
+    {puntos:[{fecha:'2026-12-01T11:00:00Z',valor:1}]}]) {
+    const e=entorno(()=>({ok:true,json:async()=>serieTendencia(extra)}))
+    await assert.rejects(e.ejecutar('cargarTendenciaAsistente(42)'),/válid/)
+  }
+})
+
+
+test('solo peticiones explícitas ofrecen gráficos, también tras recuperar sesión', async () => {
+  for (const mensaje of ['Dame TAG-42','Dame las alertas de temperatura','Analiza el instrumento','Información sin gráfico','No quiero una tendencia']) {
+    const e=entorno(()=>ok('Respuesta',{enlaces:[{instrumento_id:42,nombre_tag:'TAG-42'}]}))
+    await e.enviar(mensaje)
+    assert.doesNotMatch(e.nodo('mensajes').innerHTML,/Ver tendencia/)
+    const restaurado=entorno(()=>ok(),e.almacen)
+    assert.doesNotMatch(restaurado.nodo('mensajes').innerHTML,/Ver tendencia/)
+  }
+  const e=entorno(()=>ok())
+  for (const m of ['Muéstrame un gráfico','Grafica este instrumento','Su tendencia','Dame una secuencia de la alerta','Serie de tiempo del sensor','Serie temporal']) {
+    assert.equal(e.ejecutar(`TENDENCIAS_CHAT.solicitada(${JSON.stringify(m)})`),true,m)
+  }
+})
+
+test('dos instrumentos tienen gráficos independientes, sin selectores y sin cerrar el primero', async () => {
+  const e=entorno(url=>({ok:true,json:async()=>serieTendencia({instrumento_id:url.includes('/43/')?43:42})}))
+  const html=e.ejecutar('TENDENCIAS_CHAT.html([{instrumento_id:42,nombre_tag:"TAG-42"},{instrumento_id:43,nombre_tag:"TAG-43"}],0,"Gráficos de ambos instrumentos")')
+  assert.equal((html.match(/data-ver-tendencia=/g)||[]).length,2)
+  assert.doesNotMatch(html,/<select/)
+  e.ejecutar('globalThis.creados=0;globalThis.eliminados=0;globalThis.echarts={init:()=>{creados++;return {setOption:()=>{},dispose:()=>eliminados++}}}')
+  e.nodo('panel').hidden=false
+  await e.ejecutar('TENDENCIAS_CHAT.alternar(0,{enlaces:[{instrumento_id:42},{instrumento_id:43}]},42)')
+  await e.ejecutar('TENDENCIAS_CHAT.alternar(0,{enlaces:[{instrumento_id:42},{instrumento_id:43}]},43)')
+  assert.equal(e.ejecutar('creados'),2)
+  assert.equal(e.ejecutar('eliminados'),0)
+  assert.equal(e.elementos.get('tendencia-0-42-panel').hidden,false)
+  assert.equal(e.elementos.get('tendencia-0-43-panel').hidden,false)
+  e.ejecutar('TENDENCIAS_CHAT.cerrar()')
+  assert.equal(e.ejecutar('eliminados'),2)
+})
+
+
+test('gráfico simple muestra solo fecha y horas extremas, con valores y signo originales', async () => {
+  const e=entorno(()=>({ok:true,json:async()=>serieTendencia()}))
+  e.ejecutar('globalThis.opciones=[];globalThis.echarts={init:()=>({setOption:o=>opciones.push(o),dispose:()=>{}})}')
+  await abrirTendencia(e)
+  assert.equal(e.elementos.get('tendencia-0-42-estado').textContent,'01-12-2026')
+  assert.equal(e.elementos.get('tendencia-0-42-inicio').textContent,'09:00:00')
+  assert.equal(e.elementos.get('tendencia-0-42-medio').textContent,'09:30:00')
+  assert.equal(e.elementos.get('tendencia-0-42-fin').textContent,'10:00:00')
+  assert.equal(e.ejecutar('opciones[0].yAxis.inverse'),false)
+  assert.equal(e.ejecutar('opciones[0].xAxis.axisLabel.show'),false)
+  assert.equal(e.ejecutar('opciones[0].series[0].data[0][1]'),-2)
+  assert.doesNotMatch(e.elementos.get('tendencia-0-42-estado').textContent,/puntos|Santiago|%/)
+  assert.match(e.elementos.get('tendencia-0-42-panel').innerHTML,/<details[^>]*><summary>Sobre los datos/)
+})
+
+
+const tickTendencia = async e => {
+  const entrada=[...e.temporizadores.entries()].find(([,t])=>t.ms===5000)
+  assert.ok(entrada,'Falta temporizador de tendencia')
+  e.temporizadores.delete(entrada[0])
+  await entrada[1].callback()
+}
+
+test('tendencia abierta renueva cada cinco segundos sin recrear el gráfico y cierre elimina monitoreo', async () => {
+  let valor=1
+  const e=entorno(()=>({ok:true,json:async()=>serieTendencia({puntos:[{fecha:'2026-12-01T12:00:00Z',valor:valor++}]})}))
+  e.ejecutar('globalThis.creados=0;globalThis.opciones=[];globalThis.echarts={init:()=>{creados++;return {setOption:o=>opciones.push(o),dispose:()=>{}}}}')
+  await abrirTendencia(e)
+  await tickTendencia(e)
+  assert.equal(e.llamadas.length,2)
+  assert.equal(e.ejecutar('creados'),1)
+  assert.equal(e.ejecutar('opciones.findLast(o=>o.series?.[0]?.data).series[0].data[0][1]'),2)
+  const tardio=[...e.temporizadores.values()].find(t=>t.ms===5000).callback
+  await abrirTendencia(e)
+  assert.equal([...e.temporizadores.values()].filter(t=>t.ms===5000).length,0)
+  await tardio()
+  assert.equal(e.llamadas.length,2)
+})
+
+test('cerrar el chatbot cancela consulta pendiente y no reanuda monitoreo al volver a abrirlo', async () => {
+  let resolver, ronda=0
+  const e=entorno(()=>++ronda===1?{ok:true,json:async()=>serieTendencia()}:new Promise(r=>resolver=r))
+  await abrirTendencia(e)
+  const pendiente=tickTendencia(e)
+  assert.equal([...e.temporizadores.values()].filter(t=>t.ms===5000).length,0)
+  e.nodo('cerrar').onclick()
+  assert.equal(e.llamadas[1].opciones.signal.aborted,true)
+  resolver({ok:true,json:async()=>serieTendencia()})
+  await pendiente
+  e.nodo('abrir').onclick()
+  assert.equal([...e.temporizadores.values()].filter(t=>t.ms===5000).length,0)
+  assert.equal(e.elementos.get('tendencia-0-42-panel').hidden,true)
+})
+
+test('chat cerrado o DOM retirado no generan consultas aunque sobreviva un callback', async () => {
+  for (const retirar of [false,true]) {
+    const e=entorno(()=>({ok:true,json:async()=>serieTendencia({puntos:[]})}))
+    await abrirTendencia(e)
+    if (retirar) e.elementos.get('tendencia-0-42-panel').isConnected=false
+    else e.nodo('panel').hidden=true
+    await tickTendencia(e)
+    assert.equal(e.llamadas.length,1)
+    assert.equal([...e.temporizadores.values()].filter(t=>t.ms===5000).length,0)
+  }
+})
+
+test('cerrar una tendencia no detiene la otra y los errores se reintentan sin acumular temporizadores', async () => {
+  let fallar=false
+  const e=entorno(url=>fallar?{ok:false,status:503,json:async()=>({detail:'Sin conexión'})}:{ok:true,json:async()=>serieTendencia({instrumento_id:url.includes('/43/')?43:42})})
+  await abrirTendencia(e)
+  await e.ejecutar('TENDENCIAS_CHAT.alternar(0,{enlaces:[{instrumento_id:43}]},43)')
+  assert.equal([...e.temporizadores.values()].filter(t=>t.ms===5000).length,2)
+  await abrirTendencia(e)
+  assert.equal([...e.temporizadores.values()].filter(t=>t.ms===5000).length,1)
+  fallar=true
+  await tickTendencia(e)
+  assert.match(e.elementos.get('tendencia-0-43-estado').textContent,/automáticamente/)
+  assert.equal([...e.temporizadores.values()].filter(t=>t.ms===5000).length,1)
+  e.ejecutar('TENDENCIAS_CHAT.cerrar()')
+})
+
+
+test('tendencia actual usa intervalo móvil aunque el análisis haya devuelto fechas concretas', () => {
+  const e=entorno(()=>ok())
+  const ref={enlaces:[{instrumento_id:42}],tendencias:[{instrumento_id:42,desde:'2026-12-02T18:00:00Z',hasta:'2026-12-02T19:00:00Z'}]}
+  for (const mensaje of ['dame la tendencia del TAG-42','Muéstrame su tendencia de la última hora','grafica ahora']) {
+    assert.equal(e.ejecutar(`TENDENCIAS_CHAT.periodoPara(${JSON.stringify(ref)},42,${JSON.stringify(mensaje)}).minutos`),60)
+  }
+  for (const mensaje of ['gráfico de ayer','tendencia del 2026-12-02','serie entre 10:00 y 11:00','gráfico del episodio 123','tendencia del 2 de diciembre']) {
+    assert.equal(e.ejecutar(`TENDENCIAS_CHAT.periodoPara(${JSON.stringify(ref)},42,${JSON.stringify(mensaje)}).hasta`),ref.tendencias[0].hasta)
+  }
+})
+
+test('metadatos del backend gobiernan período y sobreviven proyección sin trazas', () => {
+  const e=entorno(()=>ok())
+  const base={instrumento_id:42,desde:'2026-12-02T18:00:00Z',hasta:'2026-12-02T19:00:00Z'}
+  const consultar=(periodo,mensaje)=>e.ejecutar(`TENDENCIAS_CHAT.periodoPara({tendencias:proyectarTendenciasAsistente(${JSON.stringify([{...base,periodo,interno:'secreto'}])},[{instrumento_id:42}])},42,${JSON.stringify(mensaje)})`)
+  assert.equal(consultar({tipo:'relativo',minutos:60},'gráfico del episodio 123').minutos,60)
+  assert.equal(Date.parse(consultar({tipo:'fijo',desde:base.desde,hasta:base.hasta},'grafica ahora').hasta),Date.parse(base.hasta))
+  const proyectado=e.ejecutar(`proyectarTendenciasAsistente(${JSON.stringify([{...base,periodo:{tipo:'relativo',minutos:15},interno:'secreto'}])},[{instrumento_id:42}])`)
+  assert.equal(proyectado[0].periodo.minutos,15)
+  assert.equal(proyectado[0].interno,undefined)
+  for (const periodo of [{tipo:'relativo',minutos:0},{tipo:'relativo',minutos:721},{tipo:'fijo',desde:base.desde,hasta:'2026-12-02T20:00:00Z'}]) {
+    assert.equal(e.ejecutar(`proyectarTendenciasAsistente(${JSON.stringify([{...base,periodo}])},[{instrumento_id:42}]).length`),0)
+  }
+})
+
+test('vista de detalle conserva datos completos y el eje avanza sin inventar puntos', async () => {
+  const desde=Date.parse('2026-12-02T17:30:00Z'), hasta=desde+3600000
+  const puntos=Array.from({length:721},(_,i)=>({fecha:new Date(desde+i*5000).toISOString(),valor:i}))
+  const e=entorno(()=>({ok:true,json:async()=>serieTendencia({desde:new Date(desde).toISOString(),hasta:new Date(hasta).toISOString(),puntos})}))
+  e.nodo('panel').hidden=false
+  e.ejecutar(`Date.now=()=>${hasta}; globalThis.opciones=[];globalThis.echarts={init:()=>({setOption:o=>opciones.push(o),dispose:()=>{}})}`)
+  await e.ejecutar('TENDENCIAS_CHAT.alternar(0,{enlaces:[{instrumento_id:42}],tendencias:[{instrumento_id:42,desde:"2026-12-02T17:30:00Z",hasta:"2026-12-02T18:30:00Z"}]},42,"dame la tendencia de TAG-42")')
+  assert.match(e.llamadas[0].url,/minutos=60$/)
+  assert.equal(e.ejecutar('opciones.findLast(o=>o.series?.[0]?.data).series[0].data.length'),61)
+  assert.equal(e.ejecutar('opciones.findLast(o=>o.series?.[0]?.data).series[0].markPoint.data[0].coord[1]'),720)
+  assert.equal(e.elementos.get('tendencia-0-42-inicio').textContent,'15:25:00')
+  const reloj=[...e.temporizadores.entries()].find(([,t])=>t.ms===1000)
+  assert.ok(reloj)
+  e.temporizadores.delete(reloj[0])
+  e.ejecutar(`Date.now=()=>${hasta+1000}`)
+  reloj[1].callback()
+  assert.equal(e.elementos.get('tendencia-0-42-fin').textContent,'15:30:01')
+  assert.equal(e.ejecutar('opciones.findLast(o=>o.series?.[0]?.data).series[0].data.at(-1)[0]'),hasta)
+  assert.equal(e.llamadas.length,1)
+  e.elementos.get('tendencia-0-42-detalle').onclick()
+  assert.equal(e.ejecutar('opciones.findLast(o=>o.series?.[0]?.data).series[0].data.length'),721)
+  assert.equal(e.llamadas.length,1)
+  e.ejecutar('TENDENCIAS_CHAT.cerrar()')
+  assert.equal([...e.temporizadores.values()].filter(t=>t.ms===1000||t.ms===5000).length,0)
+})
+
+test('nuevo punto actualiza el extremo de la curva al siguiente ciclo de monitoreo', async () => {
+  let ronda=0
+  const fin=Date.parse('2026-12-02T18:30:00Z')
+  const e=entorno(()=>{const t=fin+5000*ronda++;return {ok:true,json:async()=>serieTendencia({desde:new Date(t-3600000).toISOString(),hasta:new Date(t).toISOString(),puntos:[{fecha:new Date(t).toISOString(),valor:ronda}]})}})
+  e.nodo('panel').hidden=false
+  e.ejecutar(`Date.now=()=>${fin};globalThis.opciones=[];globalThis.echarts={init:()=>({setOption:o=>opciones.push(o),dispose:()=>{}})}`)
+  await e.ejecutar('TENDENCIAS_CHAT.alternar(0,{enlaces:[{instrumento_id:42}]},42,"gráfico actual")')
+  e.ejecutar(`Date.now=()=>${fin+5000}`)
+  await tickTendencia(e)
+  assert.equal(e.ejecutar('opciones.findLast(o=>o.series?.[0]?.data).series[0].data.at(-1)[0]'),fin+5000)
+  assert.equal(e.ejecutar('opciones.findLast(o=>o.series?.[0]?.data).series[0].data.at(-1)[1]'),2)
+  assert.equal(e.elementos.get('tendencia-0-42-fin').textContent,'15:30:05')
+  e.ejecutar('TENDENCIAS_CHAT.cerrar()')
+})
+
+
+test('tendencia con solo ceros dibuja línea y marcador en cero', async () => {
+  const e=entorno(()=>({ok:true,json:async()=>serieTendencia({puntos:[{fecha:'2026-12-01T12:00:00Z',valor:0},{fecha:'2026-12-01T13:00:00Z',valor:0}]})}))
+  e.ejecutar('globalThis.opcionesCero=[];globalThis.echarts={init:()=>({setOption:o=>opcionesCero.push(o),dispose:()=>{}})}')
+  await abrirTendencia(e)
+  assert.equal(e.elementos.get('tendencia-0-42-grafico').hidden,false)
+  assert.equal(e.ejecutar('opcionesCero[0].series[0].data.every(p=>p[1]===0)'),true)
+  assert.equal(e.ejecutar('opcionesCero[0].series[0].markPoint.data[0].coord[1]'),0)
+  assert.equal(e.ejecutar('opcionesCero[0].graphic.invisible'),true)
+  assert.equal(e.ejecutar('opcionesCero[0].yAxis.min'),-1)
+  e.ejecutar('TENDENCIAS_CHAT.cerrar()')
+})
+
+test('tendencia sin valores conserva recuadro, ejes, horas y botones compactos sin inventar ceros', async () => {
+  const e=entorno(()=>({ok:true,json:async()=>serieTendencia({puntos:[{fecha:'2026-12-01T12:00:00Z',valor:null},{fecha:'2026-12-01T13:00:00Z',valor:null}]})}))
+  e.ejecutar('globalThis.opcionesNulas=[];globalThis.echarts={init:()=>({setOption:o=>opcionesNulas.push(o),dispose:()=>{}})}')
+  await abrirTendencia(e)
+  assert.equal(e.elementos.get('tendencia-0-42-grafico').hidden,false)
+  assert.equal(e.elementos.get('tendencia-0-42-horas').hidden,false)
+  assert.equal(e.ejecutar('opcionesNulas[0].series[0].data.every(p=>p[1]===null)'),true)
+  assert.equal(e.ejecutar('opcionesNulas[0].series[0].markPoint.data.length'),0)
+  assert.equal(e.ejecutar('opcionesNulas[0].graphic.invisible'),false)
+  assert.match(e.elementos.get('tendencia-0-42-panel').innerHTML,/asistente-tendencia-acciones.*id="tendencia-0-42-detalle".*id="tendencia-0-42-consultar"/)
+  e.ejecutar('TENDENCIAS_CHAT.cerrar()')
 })

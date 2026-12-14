@@ -21,18 +21,22 @@ const ASISTENTE = (() => {
       : migrar && Array.isArray(resultado.referencias?.seleccion)
         ? resultado.referencias.seleccion.map(fila => ({ instrumento_id: fila?.identificador, nombre_tag: fila?.nombre_tag })) : []
     const vistos = new Set()
-    return { respuesta: resultado.respuesta, estado: resultado.estado,
-      avisos: (Array.isArray(resultado.avisos) ? resultado.avisos : []).filter(aviso => typeof aviso === 'string'),
+    const publico = { respuesta: resultado.respuesta, estado: resultado.estado,
+      avisos: [...new Set((Array.isArray(resultado.avisos) ? resultado.avisos : [])
+        .filter(aviso => typeof aviso === 'string' && aviso.trim()).map(aviso => aviso.trim()))],
       enlaces: enlaces.filter(enlace => {
         const id = enlace?.instrumento_id
         if (!Number.isSafeInteger(id) || id <= 0 || vistos.has(id)) return false
         vistos.add(id)
         return true
-      }).slice(0, 20).map(enlace => {
+      }).slice(0, 50).map(enlace => {
         const tag = typeof enlace.nombre_tag === 'string' ? enlace.nombre_tag.trim().slice(0, 255) : ''
         if (tag) tags.set(enlace.instrumento_id, tag)
         return { instrumento_id: enlace.instrumento_id, ...(tag && { nombre_tag: tag }) }
       }) }
+    const observaciones = proyectarObservacionesAsistente(resultado.observaciones, publico.enlaces)
+    const tendencias = proyectarTendenciasAsistente(resultado.tendencias, publico.enlaces)
+    return { ...publico, ...(observaciones.length && { observaciones }), ...(tendencias.length && { tendencias }) }
   }
 
   function guardar() {
@@ -87,7 +91,15 @@ const ASISTENTE = (() => {
     return `<details class="asistente-listado"><summary>Ver instrumentos</summary><ol>${filas.join('')}</ol></details>`
   }
 
+  function pintarObservaciones(observaciones) {
+    if (!Array.isArray(observaciones) || !observaciones.length) return ''
+    return `<section class="asistente-observaciones" aria-label="Observaciones del catálogo"><h4>Observaciones</h4><ul>${observaciones.map(obs =>
+      `<li><a href="#app" data-instrumento="${obs.instrumento_id}">${textoHTML(obs.nombre_tag || 'Sin TAG disponible')}</a><ul>${obs.mensajes.map(m => `<li>${textoHTML(m)}</li>`).join('')}</ul></li>`
+    ).join('')}</ul></section>`
+  }
+
   function pintarMensajes() {
+    if (typeof TENDENCIAS_CHAT !== 'undefined') TENDENCIAS_CHAT.cerrar()
     nodos.enviar.disabled = chat.pendiente
     nodos.evaluar.disabled = chat.pendiente
     nodos.nueva.disabled = chat.pendiente
@@ -95,9 +107,11 @@ const ASISTENTE = (() => {
     nodos.mensajes.innerHTML = chat.turnos.map((turno, indice) => `<article>
       <p class="asistente-mensaje asistente-usuario"><strong>Tú</strong><br>${textoHTML(turno.mensaje)}</p>
       <div class="asistente-mensaje"><strong>Asistente</strong>
-      ${turno.resultado ? `<div class="asistente-respuesta">${formatearRespuestaAsistente(turno.resultado.respuesta)}</div>
+      ${turno.resultado ? `<div class="asistente-respuesta">${formatearRespuestaAsistente(turno.resultado.respuesta, turno.resultado.enlaces)}</div>
         ${turno.resultado.estado === 'limite_alcanzado' ? '<p class="asistente-aviso">La consulta no se completó.</p>' : ''}
         ${pintarEnlaces(turno.resultado.enlaces)}
+        ${pintarObservaciones(turno.resultado.observaciones)}
+        ${typeof TENDENCIAS_CHAT !== 'undefined' ? TENDENCIAS_CHAT.html(turno.resultado.enlaces, indice, turno.mensaje) : ''}
         ${(turno.resultado.avisos ?? []).length ? `<details><summary>Ten en cuenta</summary><ul>${turno.resultado.avisos.map(aviso => `<li>${textoHTML(aviso)}</li>`).join('')}</ul></details>` : ''}`
         : turno.error ? `<p role="alert">${textoHTML(turno.error)}</p><button class="btn-accion" type="button" data-reintentar="${indice}" ${chat.pendiente ? 'disabled' : ''}>Reintentar</button>`
           : `<div class="asistente-espera" role="status">
@@ -109,7 +123,7 @@ const ASISTENTE = (() => {
                 <span>Gracias por esperar. Sigo trabajando…</span>
               </span>
             </div>`}
-      </div></article>`).join('') || '<p>Puedes preguntar por instrumentos, alertas y sus criterios.</p>'
+      </div></article>`).join('') || `<div class="asistente-mensaje asistente-bienvenida"><strong>Asistente</strong><p class="asistente-respuesta">Hola, soy tu asistente de monitoreo. Puedo ayudarte a revisar instrumentos, alertas y el comportamiento de sus señales. ¿Qué te gustaría consultar?</p></div>`
     nodos.mensajes.scrollTop = nodos.mensajes.scrollHeight
   }
 
@@ -238,6 +252,7 @@ const ASISTENTE = (() => {
   }
 
   function mostrarPanel(abierto) {
+    if (!abierto && typeof TENDENCIAS_CHAT !== 'undefined') TENDENCIAS_CHAT.cerrar()
     nodos.panel.hidden = !abierto
     nodos.abrir.setAttribute('aria-expanded', String(abierto))
     nodos.abrir.setAttribute('aria-label', abierto ? 'Cerrar chat' : 'Abrir chat')
@@ -308,6 +323,7 @@ const ASISTENTE = (() => {
     }
     nodos.nueva.onclick = () => {
       if (chat.pendiente) return
+      if (typeof TENDENCIAS_CHAT !== 'undefined') TENDENCIAS_CHAT.cerrar()
       chat.id = null
       chat.turnos = []
       ultimaRevisionEnviada = -1
@@ -316,6 +332,11 @@ const ASISTENTE = (() => {
       nodos.texto.focus()
     }
     nodos.mensajes.onclick = event => {
+      const tendencia = event.target.closest('[data-ver-tendencia]')
+      if (tendencia && typeof TENDENCIAS_CHAT !== 'undefined') {
+        const indice = Number(tendencia.dataset.verTendencia)
+        if (Number.isSafeInteger(indice) && chat.turnos[indice]?.resultado) return TENDENCIAS_CHAT.alternar(indice, chat.turnos[indice].resultado, Number(tendencia.dataset.tendenciaInstrumento), chat.turnos[indice].mensaje)
+      }
       const boton = event.target.closest('[data-reintentar]')
       if (boton) {
         const turno = chat.turnos[Number(boton.dataset.reintentar)]

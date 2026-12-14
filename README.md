@@ -78,3 +78,6 @@ Ventana del chat (2026-11-30): en PC, arrastrar cualquiera de los bordes o esqui
 
 
 Identificacion visible (2026-11-30): TAG como etiqueta en tablas, fichas, contexto y enlaces del chat; los IDs se conservan en la navegacion y las peticiones. Todas las alertas incorpora Descripcion inmediatamente a la derecha de Sensor, con texto escapado y alternativa si falta. Las referencias del chat incluyen instrumento_id y nombre_tag; las sesiones preservan el TAG. Una ficha carga su TAG en el contexto visible y en la sugerencia de evaluacion, enviando el mismo instrumento_id validado. Si falta etiqueta se informa Sin TAG disponible. 61 pruebas de frontend pasan.
+
+
+Bienvenida local (2026-12-01): el chat vacio muestra un mensaje inicial del asistente generado por el frontend. No se inserta como turno, no crea conversacion ni realiza llamadas al modelo, no consume tokens ni afirma estado operativo. Desaparece al comenzar a conversar y reaparece con Nueva conversacion. Abrir/cerrar no la duplica. 66 pruebas frontend pasan.

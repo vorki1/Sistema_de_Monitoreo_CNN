@@ -56,7 +56,7 @@ function entorno(responder = () => ok(ciclo)) {
       return responder(new URL(url), opciones)
     }
   })
-  for (const archivo of ['api', 'dashboard', 'detalle', 'todas-alertas']) {
+  for (const archivo of ['api', 'dashboard', 'estadisticas_instrumento', 'deteccion_alerta', 'detalle', 'todas-alertas']) {
     vm.runInContext(readFileSync(join(__dirname, `../js/${archivo}.js`), 'utf8'), contexto)
   }
   vm.runInContext(`let VERSION_VISTA = 0; let DATOS_APP = {};
@@ -426,4 +426,338 @@ test('Todas las alertas incluye descripcion tras Sensor, escapa texto y conserva
   assert.match(html, /6425/)
   const sinDescripcion = e.ejecutar(`renderTablaDashboard(generarAlertasTablaDashboard([{ Identificador: 1, Nombre_TAG: 'TAG' }]), { vista: 'alertas' })`)
   assert.match(sinDescripcion, /Sin descripción disponible/)
+})
+
+
+function prepararMonitoreo(e) {
+  e.nodo('minutos-historico',{value:'60',reportValidity:()=>true})
+  e.nodo('estado-historico',{textContent:''})
+  e.nodo('grafico-historico',{hidden:true})
+  e.ejecutar(`
+    let intervalosMonitor = new Map();
+    setInterval = (callback,ms) => {const id=++secuenciaMonitor;intervalosMonitor.set(id,{callback,ms});return id};
+    clearInterval = id => intervalosMonitor.delete(id);
+    let temporizadoresMonitor = new Map(), secuenciaMonitor = 0, iniciosMonitor = 0, opcionesMonitor = [], descartadosMonitor = 0;
+    setTimeout = (callback,ms) => { const id=++secuenciaMonitor; temporizadoresMonitor.set(id,{callback,ms}); return id };
+    clearTimeout = id => temporizadoresMonitor.delete(id);
+    let echarts = {init:()=>{iniciosMonitor++;return {setOption:o=>opcionesMonitor.push(o),dispose:()=>descartadosMonitor++,resize:()=>{}}}};
+    let window = {echarts};
+    let ResizeObserver = class {observe() {} disconnect() {}};
+    actualizarTemaGraficoHistorico = () => {};
+  `)
+}
+const siguienteMonitor = e => e.ejecutar(`(async () => {
+  const t=[...temporizadoresMonitor.entries()].find(([,t])=>t.ms===1000);
+  if (!t) throw new Error('Falta actualización automática');
+  temporizadoresMonitor.delete(t[0]);
+  await t[1].callback();
+})()`)
+
+test('monitoreo renueva cada segundo el mismo gráfico y conserva el intervalo consultado', async () => {
+  let valor=1
+  const e=entorno(()=>ok([{x:new Date().toISOString(),y:valor++}]))
+  prepararMonitoreo(e)
+  await e.ejecutar('actualizarHistoricoInstrumento(8942,"bar")')
+  e.nodos['minutos-historico'].value='120'
+  await siguienteMonitor(e)
+  assert.equal(e.llamadas.length,2)
+  assert.match(e.llamadas[1].url,/minutos=60/)
+  assert.equal(e.ejecutar('iniciosMonitor'),1)
+  assert.equal(e.ejecutar('opcionesMonitor[0].xAxis.splitNumber'),4)
+  assert.equal(e.ejecutar('opcionesMonitor[0].xAxis.axisLabel.hideOverlap'),true)
+  assert.equal(e.ejecutar("opcionesMonitor[0].xAxis.axisLabel.formatter(Date.parse('2026-12-02T18:30:00Z'))"),'15:30')
+  assert.equal(e.ejecutar('opcionesMonitor.findLast(o=>o.series?.[0]?.data).series[0].data[0][1]'),2)
+  assert.equal(e.ejecutar('opcionesMonitor.findLast(o=>o.series?.[0]?.data).series[0].markPoint.data[0].coord[1]'),2)
+  assert.equal(e.nodos['estado-historico'].textContent,'')
+  assert.equal(e.nodos['estado-historico'].hidden,true)
+  await e.ejecutar('actualizarHistoricoInstrumento(8942,"bar")')
+  assert.match(e.llamadas[2].url,/minutos=120/)
+  assert.equal(e.ejecutar('descartadosMonitor'),1)
+  e.ejecutar('limpiarGraficoHistorico()')
+  assert.equal(e.ejecutar('[...temporizadoresMonitor.values()].filter(t=>t.ms===1000).length'),0)
+})
+
+test('monitoreo no superpone solicitudes y descarta la respuesta al salir de ficha', async () => {
+  let resolver
+  const e=entorno(()=>new Promise(r=>{resolver=r}))
+  prepararMonitoreo(e)
+  const pendiente=e.ejecutar('actualizarHistoricoInstrumento(8942,"bar")')
+  assert.equal(e.ejecutar('[...temporizadoresMonitor.values()].filter(t=>t.ms===1000).length'),0)
+  const estado=e.nodos['estado-historico'].textContent
+  e.ejecutar('limpiarGraficoHistorico()')
+  e.nodos['grafico-historico'].isConnected=false
+  assert.equal(e.llamadas[0].opciones.signal.aborted,true)
+  resolver(ok([{x:new Date().toISOString(),y:3}]))
+  await pendiente
+  assert.equal(e.ejecutar('iniciosMonitor'),0)
+  assert.equal(e.nodos['estado-historico'].textContent,estado)
+  assert.equal(e.ejecutar('[...temporizadoresMonitor.values()].filter(t=>t.ms===1000).length'),0)
+})
+
+test('fallo de monitoreo conserva última curva y reintenta; una serie vacía no deja datos antiguos', async () => {
+  let ronda=0
+  const e=entorno(()=>++ronda===2 ? {ok:false,status:503,json:async()=>({detail:'Sin conexión'})} : ok(ronda===3?[]:[{x:new Date().toISOString(),y:5}]))
+  prepararMonitoreo(e)
+  await e.ejecutar('actualizarHistoricoInstrumento(8942,"bar")')
+  await siguienteMonitor(e)
+  assert.equal(e.nodos['grafico-historico'].hidden,false)
+  assert.match(e.nodos['estado-historico'].textContent,/Se conserva la última lectura/)
+  await siguienteMonitor(e)
+  assert.equal(e.nodos['grafico-historico'].hidden,false)
+  assert.equal(e.ejecutar('opcionesMonitor.findLast(o=>o.series?.[0]?.data).series[0].data.length'),0)
+  await siguienteMonitor(e)
+  assert.equal(e.nodos['grafico-historico'].hidden,false)
+  assert.equal(e.ejecutar('iniciosMonitor'),1)
+  e.ejecutar('limpiarGraficoHistorico()')
+})
+
+
+test('ventana avanza cada segundo sin nuevas muestras ni consultas adicionales y limpia su reloj', async () => {
+  const e=entorno(()=>ok([{x:'2026-12-02T18:00:00Z',y:5}]))
+  prepararMonitoreo(e)
+  e.ejecutar("Date.now=()=>Date.parse('2026-12-02T18:00:10Z')")
+  await e.ejecutar('actualizarHistoricoInstrumento(8942,"bar")')
+  const extremo=e.ejecutar('opcionesMonitor.at(-1).xAxis.max')
+  const opcionesSerie=e.ejecutar('opcionesMonitor.filter(o=>o.series?.[0]?.data).length')
+  e.ejecutar("Date.now=()=>Date.parse('2026-12-02T18:00:11Z'); [...intervalosMonitor.values()][0].callback()")
+  assert.equal(e.ejecutar('opcionesMonitor.at(-1).xAxis.max')-extremo,1000)
+  assert.equal(e.ejecutar('opcionesMonitor.at(-1).xAxis.max-opcionesMonitor.at(-1).xAxis.min'),3600000)
+  assert.equal(e.ejecutar('opcionesMonitor.filter(o=>o.series?.[0]?.data).length'),opcionesSerie)
+  assert.equal(e.llamadas.length,1)
+  assert.equal(e.nodos['estado-historico'].textContent,'')
+  assert.equal(e.nodos['estado-historico'].hidden,true)
+  assert.equal(e.ejecutar('intervalosMonitor.size'),1)
+  e.ejecutar('limpiarGraficoHistorico()')
+  assert.equal(e.ejecutar('intervalosMonitor.size'),0)
+})
+
+
+test('marcador señala último valor numérico, respeta ceros y se elimina sin muestras', async () => {
+  let vacio=false
+  const e=entorno(()=>ok(vacio?[]:[{x:'2026-12-02T18:00:00Z',y:1},{x:'2026-12-02T18:00:05Z',y:0},{x:'2026-12-02T18:00:10Z',y:null}]))
+  prepararMonitoreo(e)
+  await e.ejecutar('actualizarHistoricoInstrumento(8942,"bar")')
+  assert.equal(e.ejecutar('opcionesMonitor[0].series[0].markPoint.symbol'),'circle')
+  assert.equal(e.ejecutar('opcionesMonitor[0].series[0].markPoint.data[0].coord[1]'),0)
+  assert.equal(e.ejecutar('opcionesMonitor[0].series[0].markPoint.data[0].coord[0]'),Date.parse('2026-12-02T18:00:05Z'))
+  vacio=true
+  await siguienteMonitor(e)
+  assert.equal(e.ejecutar('opcionesMonitor.findLast(o=>o.series?.[0]?.data).series[0].markPoint.data.length'),0)
+  e.ejecutar('limpiarGraficoHistorico()')
+})
+
+
+test('períodos rápidos consultan y detección deshabilitada no ejecuta lecturas', () => {
+  const e=entorno()
+  const botones=['15','60','360','720','deteccion'].map(v=>({dataset:{periodoHistorico:v},disabled:v==='deteccion',atributos:{},setAttribute(k,v){this.atributos[k]=v}}))
+  e.nodo('formulario-historico',{querySelectorAll:()=>botones})
+  const input=e.nodo('minutos-historico',{value:'60'})
+  e.ejecutar('let consultasPeriodo=[];actualizarHistoricoInstrumento=(id,unidad)=>consultasPeriodo.push([id,document.getElementById("minutos-historico").value,unidad])')
+  e.ejecutar('iniciarControlesHistorico(42,{Unidad_de_Ingenieria:"bar"})')
+  const pulsar=i=>e.nodos['formulario-historico'].onclick({target:{closest:()=>botones[i]}})
+  pulsar(0)
+  assert.equal(input.value,'15')
+  pulsar(3)
+  assert.equal(input.value,'720')
+  pulsar(4)
+  assert.equal(e.ejecutar('consultasPeriodo.length'),2)
+})
+
+
+test('detección prioriza alerta activa y sin activas usa última registrada; sin episodios deshabilita', async () => {
+  for (const escenario of ['activa','cerrada','ninguna']) {
+    const e=entorno(url=>{
+      const estado=url.searchParams.get('estado')
+      const data=escenario==='activa' || escenario==='cerrada' && estado==='todas' ? [{...episodio,activa:escenario==='activa'}] : []
+      return ok(pagina(data,{estado,limit:1}))
+    })
+    const boton=e.nodo('ver-deteccion-alerta',{disabled:true})
+    await e.ejecutar('DETECCION_ALERTA.preparar(8942)')
+    assert.equal(boton.disabled,escenario==='ninguna')
+    assert.equal(e.llamadas.length,escenario==='activa'?1:2)
+    assert.equal(new URL(e.llamadas[0].url).searchParams.get('estado'),'activas')
+    assert.equal(new URL(e.llamadas[0].url).searchParams.has('solo_operativas'),false)
+    if (escenario!=='activa') assert.equal(new URL(e.llamadas[1].url).searchParams.get('estado'),'todas')
+    e.ejecutar('DETECCION_ALERTA.limpiar()')
+  }
+})
+
+test('ventana de detección acota al presente y alerta antigua comienza a los treinta días', () => {
+  const e=entorno()
+  const ahora=Date.parse('2026-12-02T18:00:00Z')
+  for (const dias of [29,30]) {
+    const inicio=ahora-dias*86400000
+    const v=e.ejecutar(`DETECCION_ALERTA.ventana({Fecha_Inicio_Alarma:"${new Date(inicio).toISOString()}"},${ahora})`)
+    assert.equal(v.antigua,dias===30)
+    assert.equal(v.inicio-v.desde,7200000)
+    assert.equal(v.hasta-v.inicio,7200000)
+  }
+  const v=e.ejecutar(`DETECCION_ALERTA.ventana({Fecha_Inicio_Alarma:"2026-12-02T17:30:00Z"},${ahora})`)
+  assert.equal(v.hasta,ahora)
+  assert.throws(()=>e.ejecutar(`DETECCION_ALERTA.ventana({Fecha_Inicio_Alarma:"2026-12-03T18:00:00Z"},${ahora})`),/fecha de inicio válida/)
+})
+
+test('detección dibuja marca en el inicio registrado, indica antigüedad y detiene monitoreo móvil', async () => {
+  const inicio=Date.now()-40*86400000
+  const ep={...episodio,activa:true,fecha_inicio:new Date(inicio).toISOString(),fecha_fin:null}
+  const e=entorno(url=>url.pathname.includes('/historial')
+    ? ok(pagina([ep],{estado:url.searchParams.get('estado'),limit:1}))
+    : ok({instrumento_id:8942,nombre_tag:'TAG-8942',unidad:'%',desde:url.searchParams.get('desde'),hasta:url.searchParams.get('hasta'),interpolacion:'lineal',avisos:[],puntos:[{fecha:new Date(inicio).toISOString(),valor:0}]}))
+  prepararMonitoreo(e)
+  e.nodo('ver-deteccion-alerta',{disabled:true})
+  await e.ejecutar('DETECCION_ALERTA.preparar(8942)')
+  await e.ejecutar('DETECCION_ALERTA.mostrar(8942,"%")')
+  assert.equal(e.nodos['grafico-historico'].hidden,false)
+  assert.equal(e.ejecutar('opcionesMonitor[0].series[0].markLine.data[0].xAxis'),inicio)
+  assert.equal(e.ejecutar('opcionesMonitor[0].series[0].markPoint.data[0].coord[1]'),0)
+  assert.match(e.nodos['estado-historico'].innerHTML,/Alerta antigua[\s\S]*Activa[\s\S]*Inicio registrado/)
+  assert.doesNotMatch(e.nodos['estado-historico'].innerHTML,/Santiago/)
+  assert.equal(e.ejecutar('intervalosMonitor.size'),0)
+  assert.equal(e.ejecutar('[...temporizadoresMonitor.values()].filter(t=>t.ms===1000).length'),0)
+  const url=new URL(e.llamadas.at(-1).url)
+  assert.equal(Date.parse(url.searchParams.get('desde')),inicio-7200000)
+  assert.equal(Date.parse(url.searchParams.get('hasta')),inicio+7200000)
+  e.ejecutar('limpiarGraficoHistorico();DETECCION_ALERTA.limpiar()')
+})
+
+test('fallo de disponibilidad de alertas no se confunde con ausencia ni llama a Metris', async () => {
+  const e=entorno(()=>({ok:false,status:503,json:async()=>({detail:'No disponible'})}))
+  const boton=e.nodo('ver-deteccion-alerta',{disabled:true})
+  await e.ejecutar('DETECCION_ALERTA.preparar(8942)')
+  assert.equal(boton.disabled,true)
+  assert.match(boton.title,/No se pudieron consultar/)
+  assert.equal(e.llamadas.length,1)
+})
+
+test('salir o cambiar de período descarta una respuesta tardía de detección', async () => {
+  let resolver
+  const ep={...episodio,activa:true,fecha_inicio:new Date(Date.now()-3600000).toISOString(),fecha_fin:null}
+  const e=entorno(url=>url.pathname.includes('/historial') ? ok(pagina([ep],{estado:url.searchParams.get('estado'),limit:1})) : new Promise(r=>resolver=r))
+  prepararMonitoreo(e)
+  e.nodo('ver-deteccion-alerta',{disabled:true})
+  await e.ejecutar('DETECCION_ALERTA.preparar(8942)')
+  const pendiente=e.ejecutar('DETECCION_ALERTA.mostrar(8942,"%")')
+  await new Promise(setImmediate)
+  assert.ok(resolver)
+  const peticion=e.llamadas.at(-1)
+  e.ejecutar('limpiarGraficoHistorico();DETECCION_ALERTA.limpiar()')
+  assert.equal(peticion.opciones.signal.aborted,true)
+  const url=new URL(peticion.url)
+  resolver(ok({instrumento_id:8942,nombre_tag:'TAG-8942',unidad:'%',desde:url.searchParams.get('desde'),hasta:url.searchParams.get('hasta'),interpolacion:'lineal',avisos:[],puntos:[]}))
+  await pendiente
+  assert.equal(e.ejecutar('iniciosMonitor'),0)
+})
+
+
+test('tiempo de desactivación usa días, semanas y días, y meses desde el cierre', () => {
+  const e=entorno(), ahora=Date.parse('2026-12-02T12:00:00Z')
+  const casos=[[0,'menos de 1 día'],[1,'1 día'],[6,'6 días'],[7,'1 semana'],[13,'1 semana y 6 días'],[15,'2 semanas y 1 día'],[28,'4 semanas']]
+  for (const [dias,texto] of casos) {
+    const fecha=new Date(ahora-dias*86400000).toISOString()
+    assert.equal(e.ejecutar(`DETECCION_ALERTA.estadoTemporal({Alarma_Activa:false,Fecha_Fin:"${fecha}"},${ahora})`),'desactivada hace '+texto)
+  }
+  for (const [fecha,texto] of [['2026-11-02T12:00:00Z','1 mes'],['2026-10-02T12:00:00Z','2 meses']]) {
+    assert.equal(e.ejecutar(`DETECCION_ALERTA.estadoTemporal({Alarma_Activa:false,Fecha_Fin:"${fecha}"},${ahora})`),'desactivada hace '+texto)
+  }
+  assert.equal(e.ejecutar(`DETECCION_ALERTA.estadoTemporal({Alarma_Activa:true,Fecha_Fin:"2026-01-01T00:00:00Z"},${ahora})`),'activa')
+  assert.match(e.ejecutar(`DETECCION_ALERTA.estadoTemporal({Alarma_Activa:false,Fecha_Fin:null},${ahora})`),/fecha de cierre no disponible/)
+  assert.match(e.ejecutar(`DETECCION_ALERTA.estadoTemporal({Alarma_Activa:false,Fecha_Fin:"2026-12-03T12:00:00Z"},${ahora})`),/fecha de cierre no disponible/)
+  assert.equal(e.ejecutar(`DETECCION_ALERTA.estadoTemporal({Alarma_Activa:false,Fecha_Fin:"2026-01-31T12:00:00Z"},Date.parse("2026-02-28T12:00:00Z"))`),'desactivada hace 1 mes')
+})
+
+test('activas de ficha incluyen preventiva crítica y emergencia, sin filtrar por dashboard', async () => {
+  const e=entorno()
+  const contenedor=e.nodo('alertas-detalle-instrumento')
+  e.nodo('conteo-alertas-activas')
+  e.ejecutar(`let filtroFicha; let alertasFichaRender;
+    cargarTablaAlertas=async filtro=>{filtroFicha=filtro;return [
+      {Identificador:8942,Alarma_Activa:true,Nivel_Alerta:'PREVENTIVO'},
+      {Identificador:8942,Alarma_Activa:true,Nivel_Alerta:'CRITICO'},
+      {Identificador:8942,Alarma_Activa:true,Nivel_Alerta:'EMERGENCIA'},
+      {Identificador:8942,Alarma_Activa:false,Nivel_Alerta:'CRITICO'},
+      {Identificador:999,Alarma_Activa:true,Nivel_Alerta:'CRITICO'}]};
+    renderAlertasInstrumento=alertas=>{alertasFichaRender=alertas;return 'Alertas completas'};`)
+  await e.ejecutar('cargarAlertasDetalleInstrumento(8942,true)')
+  assert.equal(e.ejecutar('filtroFicha.soloOperativas'),false)
+  assert.deepEqual(Array.from(e.ejecutar('alertasFichaRender.map(a=>a.Nivel_Alerta)')),['PREVENTIVO','CRITICO','EMERGENCIA'])
+  assert.equal(contenedor.innerHTML,'Alertas completas')
+  assert.equal(e.nodos['conteo-alertas-activas'].textContent,'3 alertas')
+})
+
+
+test('resumen de detección separa campos y aviso y escapa datos del episodio', () => {
+  const e=entorno()
+  const html=e.ejecutar('DETECCION_ALERTA.resumen({Tipo_Alerta:"<script>alert(1)</script>",Alarma_Activa:true},{inicio:Date.parse("2026-07-09T12:32:23Z"),antigua:true},false)')
+  for (const label of ['Estado','Inicio registrado','Período mostrado']) assert.ok(html.includes(`<dt>${label}</dt>`))
+  assert.match(html,/deteccion-resumen-cabecera/)
+  assert.match(html,/deteccion-sin-valores/)
+  assert.ok(html.includes('&lt;script&gt;'))
+  assert.ok(!html.includes('<script>'))
+  assert.doesNotMatch(e.ejecutar('DETECCION_ALERTA.resumen({Alarma_Activa:true},{inicio:Date.now(),antigua:false},true)'),/deteccion-sin-valores|Alerta antigua/)
+})
+
+
+test('marca de detección aparece en períodos normales y sale al quedar fuera de la ventana', async () => {
+  const inicio=Date.now()-600000
+  const ep={...episodio,activa:true,fecha_inicio:new Date(inicio).toISOString(),fecha_fin:null}
+  const e=entorno(url=>ok(pagina([ep],{estado:url.searchParams.get('estado'),limit:1})))
+  e.nodo('ver-deteccion-alerta',{disabled:true})
+  await e.ejecutar('DETECCION_ALERTA.preparar(8942)')
+  assert.equal(e.ejecutar(`DETECCION_ALERTA.marca(8942,${inicio-3600000},${inicio+1000}).data[0].xAxis`),inicio)
+  assert.equal(e.ejecutar(`DETECCION_ALERTA.marca(8942,${inicio+1},${inicio+3600000}).data.length`),0)
+  assert.equal(e.ejecutar(`DETECCION_ALERTA.marca(999,${inicio-3600000},${inicio+1000}).data.length`),0)
+  prepararMonitoreo(e)
+  e.ejecutar(`cargarHistoricoInstrumento=async()=>[{x:"${new Date(inicio).toISOString()}",y:1}]`)
+  await e.ejecutar('actualizarHistoricoInstrumento(8942,"bar")')
+  assert.equal(e.ejecutar('opcionesMonitor[0].series[0].markLine.data[0].xAxis'),inicio)
+  assert.equal(e.ejecutar('opcionesMonitor.at(-1).series[0].markLine.data[0].xAxis'),inicio)
+  e.ejecutar('limpiarGraficoHistorico();DETECCION_ALERTA.limpiar()')
+  assert.equal(e.ejecutar(`DETECCION_ALERTA.marca(8942,${inicio-3600000},${inicio+1000}).data.length`),0)
+})
+
+
+test('estadísticas calculan media mínimo máximo y último excluyendo ausentes y conservando cero', () => {
+  const e=entorno()
+  const m=e.ejecutar('ESTADISTICAS_INSTRUMENTO.calcular([[1,-5],[2,0],[3,10],[4,null],[5,Infinity],[6,"3"]])')
+  assert.equal(m.cantidad,3)
+  assert.equal(m.ausentes,3)
+  assert.ok(Math.abs(m.media-5/3)<1e-12)
+  assert.equal(m.minimo,-5)
+  assert.equal(m.maximo,10)
+  assert.equal(m.ultimo,10)
+  const ceros=e.ejecutar('ESTADISTICAS_INSTRUMENTO.calcular([[1,0],[2,0]])')
+  assert.equal(ceros.media,0)
+  assert.equal(ceros.maximo,0)
+  assert.equal(e.ejecutar('ESTADISTICAS_INSTRUMENTO.calcular([[1,null]]).media'),null)
+})
+
+test('tarjetas reutilizan muestras del gráfico sin consultas extra y escapan la unidad', async () => {
+  const e=entorno(()=>ok([{x:'2026-12-02T18:00:00Z',y:0},{x:'2026-12-02T18:00:05Z',y:10},{x:'2026-12-02T18:00:10Z',y:null}]))
+  prepararMonitoreo(e)
+  const tarjeta={dataset:{estadisticasInstrumento:'8942'},innerHTML:''}, otra={dataset:{estadisticasInstrumento:'999'},innerHTML:'Otra ficha'}
+  e.contexto.document.querySelectorAll=()=>[tarjeta,otra]
+  await e.ejecutar('actualizarHistoricoInstrumento(8942,"<img>")')
+  assert.equal(e.llamadas.length,1)
+  assert.match(tarjeta.innerHTML,/Promedio \(media\)/)
+  assert.match(tarjeta.innerHTML,/Máximo/)
+  assert.match(tarjeta.innerHTML,/10 &lt;img&gt;/)
+  assert.ok(!tarjeta.innerHTML.includes('<img>'))
+  assert.match(tarjeta.innerHTML,/Hay valores ausentes/)
+  otra.innerHTML='Otra ficha'
+  e.ejecutar('ESTADISTICAS_INSTRUMENTO.pintar()')
+  assert.equal(e.llamadas.length,1)
+  assert.equal(otra.innerHTML,'Otra ficha')
+  e.ejecutar('limpiarGraficoHistorico()')
+})
+
+test('sin datos muestra estadísticas ausentes, errores no aparentan una lectura actual', () => {
+  const e=entorno()
+  e.ejecutar('ESTADISTICAS_INSTRUMENTO.actualizar(42,[[1,null]],"%",1,2)')
+  assert.match(e.ejecutar('ESTADISTICAS_INSTRUMENTO.render()'),/Sin valores numéricos/)
+  assert.match(e.ejecutar('ESTADISTICAS_INSTRUMENTO.render()'),/<dd>—<\/dd>/)
+  e.ejecutar('ESTADISTICAS_INSTRUMENTO.actualizar(42,[[1,0]],"%",1,2);ESTADISTICAS_INSTRUMENTO.error(42)')
+  assert.match(e.ejecutar('ESTADISTICAS_INSTRUMENTO.render()'),/<dd>0 %<\/dd>/)
+  assert.match(e.ejecutar('ESTADISTICAS_INSTRUMENTO.render()'),/últimas estadísticas/)
+  e.ejecutar('ESTADISTICAS_INSTRUMENTO.limpiar();ESTADISTICAS_INSTRUMENTO.error(42)')
+  assert.match(e.ejecutar('ESTADISTICAS_INSTRUMENTO.render()'),/No se pudieron consultar/)
 })

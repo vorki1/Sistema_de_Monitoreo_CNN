@@ -93,6 +93,7 @@ function actualizarNavbar(vista, instrumento = null, ubicacion = { tipo: vista }
   VERSION_VISTA++
   guardarVistaActual(ubicacion)
   limpiarGraficoHistorico()
+  if (typeof DETECCION_ALERTA !== 'undefined') DETECCION_ALERTA.limpiar()
   limpiarHistorialAlertas()
   limpiarConsultaTodasAlertas()
   ASISTENTE.cambiarVista(vista, instrumento)

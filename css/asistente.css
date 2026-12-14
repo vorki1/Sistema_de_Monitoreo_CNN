@@ -163,6 +163,17 @@
 }
 .asistente-respuesta th { background: var(--superficie); text-align: left; }
 
+.asistente-observaciones {
+  margin-top: .75rem;
+  padding: .65rem .8rem;
+  border: 1px solid var(--gris-borde);
+  border-left-width: 3px;
+  border-radius: .4rem;
+}
+.asistente-observaciones h4 { margin: 0 0 .4rem; font-size: 1em; }
+.asistente-observaciones ul { padding-left: 1.2rem; margin: .3rem 0; }
+.asistente-observaciones li + li { margin-top: .4rem; }
+
 .asistente-listado {
   margin-top: .65rem;
 }
@@ -301,3 +312,23 @@
 .asistente-borde-so { bottom: 0; left: 0; cursor: nesw-resize; }
 .asistente-panel[data-redimensionando] { user-select: none; }
 @media (max-width: 600px) { .asistente-borde { display: none; } }
+
+.asistente-tendencia { margin-top:.75rem; padding-top:.65rem; border-top:1px solid var(--gris-borde); }
+.asistente-tendencia-controles { display:flex; flex-wrap:wrap; align-items:flex-end; gap:.5rem; margin:.5rem 0; }
+.asistente-tendencia-controles label { display:flex; flex:1; min-width:0; flex-direction:column; gap:.3rem; font-size:.8rem; }
+.asistente-tendencia select { width:100%; min-width:0; max-width:100%; padding:.4rem; background:var(--superficie); color:var(--texto); border:1px solid var(--gris-borde); border-radius:.3rem; }
+.asistente-tendencia button { width:auto; margin:0; flex-shrink:0; }
+.asistente-tendencia section { padding:.55rem; border:1px solid var(--gris-borde); border-radius:.4rem; overflow:hidden; }
+.asistente-tendencia section > strong { display:block; overflow-wrap:anywhere; }
+.asistente-tendencia section > p { font-size:.78rem; line-height:1.5; }
+.asistente-tendencia-grafico { height:140px; width:100%; }
+.asistente-tendencia-avisos { color:var(--texto-secundario); }
+
+.asistente-tendencia-horas { display:flex; justify-content:space-between; gap:1rem; padding:0 .75rem; font-size:.75rem; color:var(--texto-secundario); }
+
+.asistente-tendencia-acciones { display:flex; align-items:center; gap:.35rem; margin-top:.4rem; }
+.asistente-tendencia .asistente-tendencia-acciones button { flex:1 1 0; min-width:0; min-height:1.8rem; padding:.3rem .45rem; font-size:.7rem; line-height:1.2; white-space:normal; }
+
+.asistente-tendencia-cabecera { display:flex; flex-wrap:wrap; align-items:center; gap:.4rem .65rem; margin-bottom:.55rem; padding-right:.15rem; }
+.asistente-tendencia-cabecera > strong { flex:1 1 9rem; min-width:0; overflow-wrap:anywhere; }
+.asistente .asistente-tendencia-cabecera > button { flex:0 0 auto; min-height:1.8rem; padding:.3rem .55rem; font-size:.7rem; line-height:1.2; }
