@@ -6,33 +6,29 @@
   <title>Sistema de Monitoreo CNN</title>
   <link rel="icon" href="assets/cmp-logo-pestana.svg" />
   <script src="js/tema.js"></script>
-  <link rel="stylesheet" href="css/tema.css" />
-  <link rel="stylesheet" href="css/styles.css?v=28" />
-  <link rel="stylesheet" href="css/asistente.css?v=14" />
+  <link rel="stylesheet" href="css/tema.css?v=2" />
+  <link rel="stylesheet" href="css/styles.css?v=29" />
+  <link rel="stylesheet" href="css/asistente.css?v=16" />
 </head>
 <body>
   <header class="topbar">
-    <div class="topbar-identidad">
-      <img class="topbar-logo" src="assets/cmp-blanco.png" width="108" height="44" alt="CMP, una empresa del Grupo CAP" />
-      <h1>Sistema de Monitoreo de Signos Vitales CNN</h1>
-      <button id="cambiar-tema" class="tema-boton" type="button" aria-label="Modo oscuro"
-        aria-pressed="false" title="Activar modo oscuro" hidden>
-        <svg class="tema-luna" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
-          <path d="M20.7 14A8.9 8.9 0 0 1 10 3.3 9 9 0 1 0 20.7 14Z" />
-        </svg>
-        <svg class="tema-sol" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
-          <circle cx="12" cy="12" r="4" />
-          <path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5" />
-        </svg>
-      </button>
-    </div>
-
     <nav class="nav" aria-label="Navegación principal">
       <button data-view="dashboard">Dashboard</button>
       <button data-view="areas">Áreas</button>
       <button data-view="treemap">Treemap</button>
       <button data-view="alertas">Todas las alertas</button>
     </nav>
+
+    <button id="cambiar-tema" class="tema-boton" type="button" aria-label="Modo oscuro"
+      aria-pressed="false" title="Activar modo oscuro" hidden>
+      <svg class="tema-luna" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+        <path d="M20.7 14A8.9 8.9 0 0 1 10 3.3 9 9 0 1 0 20.7 14Z" />
+      </svg>
+      <svg class="tema-sol" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="4" />
+        <path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5" />
+      </svg>
+    </button>
   </header>
 
   <main id="app"></main>
@@ -58,7 +54,7 @@
       </div>
       <div id="asistente-mensajes" class="asistente-mensajes" role="log" aria-label="Mensajes del chat" tabindex="0"></div>
       <div id="asistente-sugerencia" class="asistente-sugerencia" hidden>
-        <button id="asistente-evaluar" class="btn-accion" type="button">¿Te gustaría consultar una evaluación de este instrumento?</button>
+        <button id="asistente-evaluar" class="btn-accion" type="button">¿Quieres ver el resumen de alertas de este instrumento?</button>
       </div>
       <form id="asistente-formulario" class="asistente-formulario">
         <label for="asistente-texto">Escribe tu pregunta</label>
@@ -86,7 +82,7 @@
     </div>
   </aside>
 
-  <script src="js/api.js?v=14"></script>
+  <script src="js/api.js?v=16"></script>
   <script src="js/dashboard.js?v=14"></script>
   <script src="js/areas.js?v=2"></script>
   <script src="js/subareas.js?v=3"></script>
@@ -98,9 +94,10 @@
   <script src="js/detalle.js?v=24"></script>
   <script src="js/treemap.js?v=4"></script>
   <script src="vendor/marked.umd.js?v=18.4.0"></script>
-  <script src="js/asistente_markdown.js?v=2"></script>
-  <script src="js/tendencias_chat.js?v=14"></script>
-  <script src="js/asistente.js?v=21"></script>
+  <script src="js/asistente_markdown.js?v=3"></script>
+  <script src="js/escritura_chat.js?v=1"></script>
+  <script src="js/tendencias_chat.js?v=16"></script>
+  <script src="js/asistente.js?v=25"></script>
   <script src="js/todas-alertas.js?v=5"></script>
   <script src="js/app.js?v=6"></script>
   <script src="vendor/echarts.min.js"></script>

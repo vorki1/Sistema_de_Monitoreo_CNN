@@ -59,9 +59,9 @@ function proyectarObservacionesAsistente(observaciones, enlaces) {
   })
 }
 
-function proyectarTendenciasAsistente(tendencias, enlaces) {
+function proyectarTendenciasAsistente(tendencias, enlaces, maximo = 3) {
   const ids = new Set((enlaces ?? []).map(e => e.instrumento_id)), vistos = new Set()
-  return (Array.isArray(tendencias) ? tendencias : []).slice(0, 3).flatMap(t => {
+  return (Array.isArray(tendencias) ? tendencias : []).slice(0, maximo).flatMap(t => {
     const desde = Date.parse(t?.desde), hasta = Date.parse(t?.hasta)
     if (!ids.has(t?.instrumento_id) || !Number.isFinite(desde) || !Number.isFinite(hasta) || desde >= hasta || hasta-desde > 43200000) return []
     const clave = `${t.instrumento_id}:${desde}:${hasta}`
@@ -82,7 +82,7 @@ function proyectarTendenciasAsistente(tendencias, enlaces) {
   })
 }
 
-async function cargarTendenciaAsistente(id, periodo = {}, opciones = {}) {
+async function cargarTendencia(servicio, id, periodo = {}, opciones = {}) {
   if (!Number.isSafeInteger(id) || id <= 0 || id > 2147483647) throw new Error('Instrumento inválido.')
   let parametros
   if (periodo.desde != null || periodo.hasta != null) {
@@ -94,7 +94,7 @@ async function cargarTendenciaAsistente(id, periodo = {}, opciones = {}) {
     if (!Number.isInteger(minutos) || minutos < 1 || minutos > 720) throw new Error('Indica entre 1 y 720 minutos.')
     parametros = `minutos=${minutos}`
   }
-  const d = await consultarAPI(`/asistente/instrumento/${id}/tendencia?${parametros}`, opciones)
+  const d = await consultarAPI(`/${servicio}/instrumento/${id}/tendencia?${parametros}`, opciones)
   const desde = Date.parse(d?.desde), hasta = Date.parse(d?.hasta)
   if (d?.instrumento_id !== id || !Number.isFinite(desde) || !Number.isFinite(hasta) || desde >= hasta ||
       (d.nombre_tag != null && (typeof d.nombre_tag !== 'string' || d.nombre_tag.length > 255)) ||
@@ -107,6 +107,43 @@ async function cargarTendenciaAsistente(id, periodo = {}, opciones = {}) {
     return [fecha, valor]
   }).sort((a,b) => a[0]-b[0])
   return { instrumento_id:id, nombre_tag:d.nombre_tag, unidad:d.unidad, desde:d.desde, hasta:d.hasta, puntos, avisos:d.avisos }
+}
+
+const cargarTendenciaAsistente = (id, periodo, opciones) => cargarTendencia('asistente', id, periodo, opciones)
+const cargarTendenciaChatbot = (id, periodo, opciones) => cargarTendencia('chatbot', id, periodo, opciones)
+
+function enlacesValidos(enlaces) {
+  return enlaces == null || (Array.isArray(enlaces) && enlaces.every(enlace =>
+    Number.isSafeInteger(enlace?.instrumento_id) && enlace.instrumento_id > 0 &&
+    (enlace.nombre_tag == null || (typeof enlace.nombre_tag === 'string' && enlace.nombre_tag.length <= 255))))
+}
+
+function proyectarEnlaces(enlaces) {
+  return (enlaces ?? []).map(enlace => ({ instrumento_id: enlace.instrumento_id,
+    ...(typeof enlace.nombre_tag === 'string' && enlace.nombre_tag.trim() && { nombre_tag: enlace.nombre_tag.trim() }) }))
+}
+
+// Chatbot del backend (/chatbot/chat): cada pregunta es independiente y solo se envía el mensaje.
+// Se entrega con la misma forma pública del panel; la depuración y los resultados internos no llegan al chat.
+async function consultarChatbot(mensaje) {
+  const texto = typeof mensaje === 'string' ? mensaje.trim() : ''
+  if (!texto || texto.length > 2000) throw new Error('Escribe una pregunta de entre 1 y 2000 caracteres.')
+  // La espera cubre la fila por el modelo (120 s) más la consulta al modelo (60 s).
+  let datos
+  try {
+    datos = await consultarAPI('/chatbot/chat', { body: { mensaje: texto }, timeout: 200000 })
+  } catch (error) {
+    // Los fallos internos del modelo no se muestran con su nombre técnico.
+    if (/ollama|modelo/i.test(error.message)) throw new Error('No pude responder esta pregunta en este momento. Intenta de nuevo en unos segundos o escríbela de otra forma.')
+    throw error
+  }
+  if (datos?.estado !== 'recibido' || typeof datos.mensaje !== 'string' || !datos.mensaje.trim() ||
+      !enlacesValidos(datos.enlaces) || (datos.tendencias != null && !Array.isArray(datos.tendencias))) {
+    throw new Error('El servidor devolvió una respuesta inesperada para el chat.')
+  }
+  const enlaces = proyectarEnlaces(datos.enlaces)
+  const tendencias = proyectarTendenciasAsistente(datos.tendencias, enlaces, 10)
+  return { respuesta: datos.mensaje, estado: 'respuesta', avisos: [], enlaces, ...(tendencias.length && { tendencias }) }
 }
 
 async function consultarAsistenteChat(cuerpo) {

@@ -5,20 +5,23 @@ const { join } = require('node:path')
 const vm = require('node:vm')
 
 const ID = 'A'.repeat(43)
+// El panel usa /chatbot/chat: la respuesta llega en `mensaje`. Los campos exclusivos del asistente
+// (avisos, observaciones, conversacion_id) se ignoran porque el chatbot no los envía.
 const ok = (respuesta = 'Respuesta', extra = {}) => ({ ok: true, json: async () => ({
-  respuesta, estado: 'respuesta', conversacion_id: ID, avisos: [], ...extra
+  estado: 'recibido', mensaje: respuesta, herramientas: [], resultados: {}, ...extra
 }) })
 
-test('los avisos vacíos o repetidos no generan viñetas sin texto al recibir o recuperar sesión', async () => {
-  const e = entorno(() => ok('Lectura', { avisos: ['', '  ', ' La curva se actualiza. ', 'La curva se actualiza.'] }))
+test('los avisos vacíos o repetidos no generan viñetas sin texto al recuperar sesión', async () => {
+  const e = entorno(() => ok('Lectura'))
   await e.enviar('tendencia')
-  assert.doesNotMatch(e.nodo('mensajes').innerHTML, /<li>\s*<\/li>/)
+  assert.doesNotMatch(e.nodo('mensajes').innerHTML, /<li>\s*<\/li>|Ten en cuenta/)
   const guardado=JSON.parse(e.almacen.get('monitoreo.chat.v1'))
-  assert.deepEqual(guardado.turnos[0].resultado.avisos,['La curva se actualiza.'])
-  guardado.turnos[0].resultado.avisos=['','  ']
+  assert.deepEqual(guardado.turnos[0].resultado.avisos,[])
+  guardado.turnos[0].resultado.avisos=['','  ',' La curva se actualiza. ','La curva se actualiza.']
   e.almacen.set('monitoreo.chat.v1',JSON.stringify(guardado))
   const restaurado=entorno(() => ok(),e.almacen)
-  assert.doesNotMatch(restaurado.nodo('mensajes').innerHTML,/Ten en cuenta/)
+  assert.doesNotMatch(restaurado.nodo('mensajes').innerHTML,/<li>\s*<\/li>/)
+  assert.equal((restaurado.nodo('mensajes').innerHTML.match(/La curva se actualiza/g) ?? []).length, 1)
 })
 
 function entorno(responder, almacen = new Map()) {
@@ -53,7 +56,7 @@ function entorno(responder, almacen = new Map()) {
     fetch: async (url, opciones) => { llamadas.push({ url, opciones }); return responder(url, opciones) }
   })
   vm.runInContext(readFileSync(join(__dirname, '../vendor/marked.umd.js'), 'utf8'), contexto)
-  for (const archivo of ['api', 'asistente_markdown', 'tendencias_chat', 'asistente']) vm.runInContext(readFileSync(join(__dirname, `../js/${archivo}.js`), 'utf8'), contexto)
+  for (const archivo of ['api', 'asistente_markdown', 'escritura_chat', 'tendencias_chat', 'asistente']) vm.runInContext(readFileSync(join(__dirname, `../js/${archivo}.js`), 'utf8'), contexto)
   const ejecutar = codigo => vm.runInContext(codigo, contexto)
   const nodo = nombre => nodos.get(`asistente-${nombre}`)
   nodo('panel').hidden = true
@@ -68,33 +71,35 @@ function entorno(responder, almacen = new Map()) {
   }
 }
 
-test('una sola conversación conserva mensajes al pasar de general a ficha y de vuelta', async () => {
+test('el panel consulta el chatbot solo con el mensaje y conserva los mensajes al navegar', async () => {
   const e = entorno(() => ok('Primera respuesta'))
   await e.enviar('Resumen general')
-  assert.equal(e.llamadas[0].url, 'http://localhost:8000/asistente/chat')
-  assert.deepEqual(e.cuerpo(0), { mensaje: 'Resumen general', contexto: {} })
+  assert.equal(e.llamadas[0].url, 'http://localhost:8000/chatbot/chat')
+  assert.deepEqual(e.cuerpo(0), { mensaje: 'Resumen general' })
   e.navegar('areas', 6318)
   assert.match(e.nodo('mensajes').innerHTML, /Primera respuesta/)
   assert.equal(e.nodo('sugerencia').hidden, false)
+  assert.equal(e.nodo('instrumento').innerHTML, 'Instrumento seleccionado')
   await e.enviar('¿Qué alertas tiene este instrumento?')
-  assert.deepEqual(e.cuerpo(1), { mensaje: '¿Qué alertas tiene este instrumento?', conversacion_id: ID, contexto: { instrumento_id: 6318 } })
+  assert.deepEqual(e.cuerpo(1), { mensaje: '¿Qué alertas tiene este instrumento?' })
   e.navegar('dashboard')
   await e.enviar('Ahora un resumen general')
   assert.equal(e.nodo('sugerencia').hidden, true)
-  assert.deepEqual(e.cuerpo(2).contexto, {})
-  assert.equal(e.cuerpo(2).conversacion_id, ID)
+  assert.equal(e.nodo('instrumento').innerHTML, 'Consulta instrumentos, alertas, mediciones y tendencias de la planta')
+  assert.deepEqual(e.cuerpo(2), { mensaje: 'Ahora un resumen general' })
   assert.equal((e.nodo('mensajes').innerHTML.match(/<article>/g) ?? []).length, 3)
 })
 
-test('la sugerencia de evaluación es opcional y se envía en el mismo chat', async () => {
+test('la sugerencia pide el resumen de alertas del instrumento con su TAG o ID', async () => {
   const e = entorno(() => ok())
   await e.enviar('Hola')
   e.navegar('areas', 6318)
   assert.equal(e.llamadas.length, 1)
   await e.nodo('evaluar').onclick()
-  assert.match(e.cuerpo(1).mensaje, /este instrumento/)
-  assert.equal(e.cuerpo(1).conversacion_id, ID)
-  assert.deepEqual(e.cuerpo(1).contexto, { instrumento_id: 6318 })
+  assert.deepEqual(e.cuerpo(1), { mensaje: '¿Cómo han sido las alertas del instrumento 6318?' })
+  e.ejecutar("ASISTENTE.actualizarEtiqueta(6318, 'FI-31022')")
+  await e.nodo('evaluar').onclick()
+  assert.deepEqual(e.cuerpo(2), { mensaje: '¿Cómo han sido las alertas del instrumento FI-31022?' })
 })
 
 test('navegar mientras llega una respuesta no pierde mensajes ni cambia su contexto', async () => {
@@ -109,38 +114,38 @@ test('navegar mientras llega una respuesta no pierde mensajes ni cambia su conte
   resolver(ok('Respuesta del instrumento 6318'))
   await pendiente
   assert.match(e.nodo('mensajes').innerHTML, /Respuesta del instrumento 6318/)
-  assert.match(e.nodo('instrumento').textContent, /Instrumento seleccionado/)
+  assert.match(e.nodo('instrumento').innerHTML, /Instrumento seleccionado/)
   assert.equal(e.nodo('enviar').disabled, false)
 })
 
-test('reintentar conserva el instrumento original y recupera el ID de un timeout', async () => {
+test('reintentar reenvía el mismo mensaje tras un error del servidor', async () => {
   let falla = true
-  const e = entorno(() => falla ? { ok: false, status: 504,
-    headers: { get: () => ID }, json: async () => ({ detail: 'Ollama tardó demasiado en responder.' }) } : ok('Recuperado'))
+  const e = entorno(() => falla ? { ok: false, status: 503,
+    headers: { get: () => ID }, json: async () => ({ detail: 'Hay otras consultas en curso y se agotó el tiempo de espera.' }) } : ok('Recuperado'))
   e.navegar('areas', 6318)
-  await e.enviar('Estado del instrumento')
+  await e.enviar('Estado del instrumento FI-31022')
+  assert.match(e.nodo('mensajes').innerHTML, /Hay otras consultas en curso/)
   e.navegar('areas', 6319)
   falla = false
   await e.reintentar(0)
-  assert.deepEqual(e.cuerpo(1).contexto, { instrumento_id: 6318 })
-  assert.equal(e.cuerpo(1).conversacion_id, ID)
+  assert.deepEqual(e.cuerpo(1), { mensaje: 'Estado del instrumento FI-31022' })
+  assert.match(e.nodo('mensajes').innerHTML, /Recuperado/)
   assert.equal((e.nodo('mensajes').innerHTML.match(/<article>/g) ?? []).length, 1)
-  await e.enviar('Ahora el seleccionado')
-  assert.deepEqual(e.cuerpo(2).contexto, { instrumento_id: 6319 })
 })
 
 test('la sesión conserva el chat al recargar y una conversación nueva lo reinicia explícitamente', async () => {
   const almacen = new Map()
+  almacen.set('monitoreo.chat.v1', JSON.stringify({ id: ID, turnos: [], fecha: Date.now() }))
   const primero = entorno(() => ok('Respuesta guardada'), almacen)
   await primero.enviar('Hola')
   const segundo = entorno(() => ok('Otra respuesta'), almacen)
   assert.match(segundo.nodo('mensajes').innerHTML, /Respuesta guardada/)
   await segundo.enviar('Continuar')
-  assert.equal(segundo.cuerpo(0).conversacion_id, ID)
-  assert.equal(segundo.cuerpo(0).contexto, undefined)
+  assert.deepEqual(segundo.cuerpo(0), { mensaje: 'Continuar' })
+  assert.equal(JSON.parse(almacen.get('monitoreo.chat.v1')).id, null)
   segundo.nodo('nueva').onclick()
   await segundo.enviar('Chat nuevo')
-  assert.equal(segundo.cuerpo(1).conversacion_id, undefined)
+  assert.deepEqual(segundo.cuerpo(1), { mensaje: 'Chat nuevo' })
   assert.doesNotMatch(segundo.nodo('mensajes').innerHTML, /Respuesta guardada/)
 })
 
@@ -158,17 +163,22 @@ test('respuestas, avisos y mensajes se escapan y los enlaces mantienen el instru
   assert.deepEqual(e.abiertas, [6318])
 })
 
-test('los errores de sesión y respuestas incompletas se muestran sin cambiar silenciosamente de conversación', async () => {
+test('los errores del servidor y respuestas incompletas se muestran en el chat', async () => {
   let modo = 0
-  const e = entorno(() => modo === 0 ? ok() : modo === 1 ? { ok: false, status: 404, json: async () => ({ detail: 'La conversación expiró.' }) } : { ok: true, json: async () => ({ respuesta: 'incompleta' }) })
+  const e = entorno(() => modo === 0 ? ok() : modo === 1 ? { ok: false, status: 502, json: async () => ({ detail: 'Ollama no devolvió una selección válida de herramientas.' }) }
+    : modo === 2 ? { ok: true, json: async () => ({ respuesta: 'formato del asistente', estado: 'respuesta' }) }
+      : { ok: true, json: async () => ({ estado: 'recibido', mensaje: '   ' }) })
   await e.enviar('Hola')
   modo = 1
   await e.enviar('Otra pregunta')
-  assert.match(e.nodo('mensajes').innerHTML, /La conversación expiró/)
-  assert.equal(e.cuerpo(1).conversacion_id, ID)
+  assert.match(e.nodo('mensajes').innerHTML, /No pude responder esta pregunta en este momento/)
+  assert.doesNotMatch(e.nodo('mensajes').innerHTML, /Ollama/)
   modo = 2
   await e.enviar('Otra prueba')
   assert.match(e.nodo('mensajes').innerHTML, /respuesta inesperada/)
+  modo = 3
+  await e.enviar('Mensaje vacío')
+  assert.equal((e.nodo('mensajes').innerHTML.match(/respuesta inesperada/g) ?? []).length, 2)
 })
 
 test('no se envían mensajes vacíos ni demasiado largos y Shift+Enter conserva edición', async () => {
@@ -195,9 +205,10 @@ test('el contrato reducido funciona sin referencias ni herramientas y no persist
   assert.doesNotMatch(e.llamadas[0].url, /depurar/)
 })
 
-test('una respuesta limitada conserva texto y avisos útiles', async () => {
-  const e = entorno(() => ok('Acota la consulta.', { estado: 'limite_alcanzado', avisos: ['Periodo recortado.'] }))
-  await e.enviar('Consulta amplia')
+test('una respuesta limitada guardada antes del cambio conserva texto y avisos útiles', async () => {
+  const almacen = new Map([['monitoreo.chat.v1', JSON.stringify({ id: null, fecha: Date.now(), turnos: [{ mensaje: 'Consulta amplia',
+    resultado: { respuesta: 'Acota la consulta.', estado: 'limite_alcanzado', avisos: ['Periodo recortado.'] } }] })]])
+  const e = entorno(() => ok(), almacen)
   assert.match(e.nodo('mensajes').innerHTML, /La consulta no se completó/)
   assert.match(e.nodo('mensajes').innerHTML, /Periodo recortado/)
 })
@@ -216,7 +227,7 @@ test('migra la sesión antigua, limpia datos técnicos y conserva el ID, fecha y
   assert.doesNotMatch(JSON.stringify(guardado), /referencias|herramientas|PRIVAD/)
   assert.match(e.nodo('mensajes').innerHTML, /Respuesta anterior/)
   await e.enviar('Continuar')
-  assert.equal(e.cuerpo(0).conversacion_id, ID)
+  assert.deepEqual(e.cuerpo(0), { mensaje: 'Continuar' })
 })
 
 test('no acepta IDs de enlaces manipulados', async () => {
@@ -429,19 +440,19 @@ test('los enlaces muestran TAG escapado y conservan el ID solo para navegar', as
   const guardado = JSON.parse(e.almacen.get('monitoreo.chat.v1'))
   assert.equal(guardado.turnos[0].resultado.enlaces[0].nombre_tag, 'CNN-<FIT>&"')
   e.navegar('areas', 6425)
-  assert.match(e.nodo('instrumento').textContent, /CNN-<FIT>/)
+  assert.match(e.nodo('instrumento').innerHTML, /<strong>CNN-&lt;FIT&gt;&amp;&quot;<\/strong>/)
   const restaurado = entorno(() => ok(), e.almacen)
   assert.match(restaurado.nodo('mensajes').innerHTML, /CNN-&lt;FIT&gt;/)
 })
 
-test('la ficha usa TAG en contexto y sugerencia sin cambiar el ID enviado', async () => {
+test('la ficha usa TAG en contexto y sugerencia y solo envía el mensaje', async () => {
   const e = entorno(() => ok())
   e.navegar('areas', 6425)
   e.ejecutar('ASISTENTE.actualizarEtiqueta(6425, "CNN-FIT34627.PV")')
-  assert.equal(e.nodo('instrumento').textContent, 'CNN-FIT34627.PV · Misma conversación')
+  assert.equal(e.nodo('instrumento').innerHTML, '<span class="asistente-contexto-etiqueta">Instrumento:</span> <strong>CNN-FIT34627.PV</strong>')
   await e.nodo('evaluar').onclick()
   assert.match(e.cuerpo(0).mensaje, /CNN-FIT34627.PV/)
-  assert.equal(e.cuerpo(0).contexto.instrumento_id, 6425)
+  assert.deepEqual(Object.keys(e.cuerpo(0)), ['mensaje'])
   assert.doesNotMatch(e.cuerpo(0).mensaje, /6425/)
 })
 
@@ -491,13 +502,14 @@ test('conserva y restaura los 50 enlaces ordenados sin recortarlos a veinte', as
   assert.equal((restaurado.nodo('mensajes').innerHTML.match(/data-instrumento=/g) || []).length, 50)
 })
 
-test('los TAG verificados enlazan dentro del texto y código y se repiten en el listado', async () => {
+test('los TAG verificados enlazan dentro del texto y código sin repetirse en el listado', async () => {
   const tag='CNN-3400-BallMill_1.RUN'
   const e=entorno(() => ok('Molino: `'+tag+'`. También '+tag+'; desconocido CNN-FAKE.RUN.',
     { enlaces:[{instrumento_id:9329,nombre_tag:tag}] }))
   await e.enviar('¿Están en servicio?')
   const html=e.nodo('mensajes').innerHTML
-  assert.equal((html.match(/data-instrumento="9329"/g)||[]).length,3)
+  assert.equal((html.match(/data-instrumento="9329"/g)||[]).length,2)
+  assert.doesNotMatch(html, /Ver instrumentos/)
   assert.ok(html.includes('<code>'+tag+'</code></a>'))
   assert.ok(!html.includes('data-instrumento="undefined"'))
   assert.ok(html.includes('CNN-FAKE.RUN'))
@@ -514,16 +526,16 @@ test('enlaces de TAG no permiten URL del modelo, coincidencias parciales ni ID a
 })
 
 
-test('observaciones aparecen debajo de Ver instrumentos y enlazan la ficha verificada', async () => {
+test('el chatbot no muestra ni guarda observaciones o avisos ajenos a su contrato', async () => {
   const e = entorno(() => ok('Instrumento revisado', {
-    enlaces: [{ instrumento_id: 7, nombre_tag: 'CNN-LIT123.PV' }],
-    observaciones: [{ instrumento_id: 7, nombre_tag: 'ETIQUETA AJENA', mensajes: ['El TAG indica nivel y la descripción indica flujo.'] }]
+    enlaces: [{ instrumento_id: 7, nombre_tag: 'CNN-LIT123.PV' }], avisos: ['AVISO AJENO'],
+    observaciones: [{ instrumento_id: 7, mensajes: ['OBSERVACION AJENA'] }]
   }))
   await e.enviar('Revisa este instrumento')
   const html = e.nodo('mensajes').innerHTML
-  assert.ok(html.indexOf('<h4>Observaciones</h4>') > html.indexOf('Ver instrumentos'))
-  assert.equal((html.match(/data-instrumento="7"/g) || []).length, 2)
-  assert.ok(!html.includes('ETIQUETA AJENA'))
+  assert.match(html, /Ver instrumentos/)
+  assert.doesNotMatch(html, /Observaciones|AJEN/)
+  assert.doesNotMatch(e.almacen.get('monitoreo.chat.v1'), /AJEN/)
   await e.nodo('mensajes').onclick({ target: { closest: selector => selector === 'a[data-instrumento]' ? { dataset: { instrumento: '7' } } : null }, preventDefault() {} })
   assert.deepEqual(e.abiertas, [7])
 })
@@ -536,29 +548,26 @@ test('sin inconsistencias no muestra Observaciones y sesiones previas siguen fun
   }
 })
 
-test('observaciones escapan HTML y se conservan como campos públicos al restaurar sesión', async () => {
-  const almacen = new Map()
-  const e = entorno(() => ok('Respuesta', {
-    enlaces: [{ instrumento_id: 7, nombre_tag: 'TAG-7' }],
-    observaciones: [{ instrumento_id: 7, mensajes: ['<script>alert(1)</script>', 'Revisar unidad.'], secreto: 'NO GUARDAR' }]
-  }), almacen)
-  await e.enviar('Consulta')
-  assert.ok(e.nodo('mensajes').innerHTML.includes('&lt;script&gt;'))
-  assert.ok(!e.nodo('mensajes').innerHTML.includes('<script>'))
-  assert.ok(!almacen.get('monitoreo.chat.v1').includes('NO GUARDAR'))
+test('observaciones guardadas antes del cambio escapan HTML y enlazan la ficha verificada', async () => {
+  const almacen = new Map([['monitoreo.chat.v1', JSON.stringify({ id: null, fecha: Date.now(), turnos: [{ mensaje: 'Consulta',
+    resultado: { respuesta: 'Respuesta', estado: 'respuesta', avisos: [], enlaces: [{ instrumento_id: 7, nombre_tag: 'TAG-7' }],
+      observaciones: [{ instrumento_id: 7, nombre_tag: 'ETIQUETA AJENA', mensajes: ['<script>alert(1)</script>', 'Revisar unidad.'], secreto: 'NO GUARDAR' }] } }] })]])
   const restaurado = entorno(() => ok(), almacen)
-  assert.ok(restaurado.nodo('mensajes').innerHTML.includes('<h4>Observaciones</h4>'))
-  assert.ok(restaurado.nodo('mensajes').innerHTML.includes('Revisar unidad.'))
+  const html = restaurado.nodo('mensajes').innerHTML
+  assert.ok(html.indexOf('<h4>Observaciones</h4>') > html.indexOf('Ver instrumentos'))
+  assert.ok(html.includes('&lt;script&gt;') && !html.includes('<script>'))
+  assert.ok(html.includes('Revisar unidad.') && !html.includes('ETIQUETA AJENA'))
+  assert.ok(!almacen.get('monitoreo.chat.v1').includes('NO GUARDAR'))
 })
 
 test('observaciones acotan instrumentos y mensajes sin aceptar referencias fuera de enlaces', async () => {
-  const enlaces = Array.from({length:50}, (_,i) => ({ instrumento_id:i+1, nombre_tag:'TAG-'+(i+1) }))
-  const observaciones = Array.from({length:60}, (_,i) => ({ instrumento_id:i+1, mensajes:Array(10).fill('Revisar') }))
-  const e = entorno(() => ok('Respuesta', { enlaces, observaciones }))
-  await e.enviar('Consulta')
-  const guardado = JSON.parse(e.almacen.get('monitoreo.chat.v1')).turnos[0].resultado.observaciones
+  const e = entorno(() => ok())
+  const guardado = e.ejecutar(`proyectarObservacionesAsistente(
+    Array.from({length:60}, (_,i) => ({ instrumento_id:i+1, mensajes:Array(10).fill('Revisar') })).concat([{ instrumento_id: 99, mensajes: ['x'] }]),
+    Array.from({length:50}, (_,i) => ({ instrumento_id:i+1, nombre_tag:'TAG-'+(i+1) })))`)
   assert.equal(guardado.length,50)
   assert.equal(guardado[0].mensajes.length,6)
+  assert.ok(!guardado.some(o => o.instrumento_id === 99))
 })
 
 
@@ -574,7 +583,7 @@ test('tendencia se consulta al abrir, conserva cero y huecos y no guarda series 
   assert.match(e.nodo('mensajes').innerHTML,/Ver tendencia/)
   e.ejecutar('globalThis.opcionesGrafico=[];globalThis.eliminados=0;globalThis.echarts={init:()=>({setOption:o=>opcionesGrafico.push(o),dispose:()=>eliminados++})}')
   await abrirTendencia(e)
-  assert.match(e.llamadas[1].url,/instrumento\/42\/tendencia\?desde=/)
+  assert.match(e.llamadas[1].url,/^http:\/\/localhost:8000\/chatbot\/instrumento\/42\/tendencia\?desde=/)
   assert.equal(e.ejecutar('opcionesGrafico[0].series[0].connectNulls'),false)
   assert.deepEqual(Array.from(e.ejecutar('opcionesGrafico[0].series[0].data.map(p=>p[1])')),[-2,null,0])
   assert.doesNotMatch([...e.almacen.values()].join(''),/puntos|2026-12-01T12:20/)
@@ -615,6 +624,7 @@ test('cliente rechaza instrumentos ajenos y puntos inválidos', async () => {
     {puntos:[{fecha:'2026-12-01T11:00:00Z',valor:1}]}]) {
     const e=entorno(()=>({ok:true,json:async()=>serieTendencia(extra)}))
     await assert.rejects(e.ejecutar('cargarTendenciaAsistente(42)'),/válid/)
+    await assert.rejects(e.ejecutar('cargarTendenciaChatbot(42)'),/válid/)
   }
 })
 
@@ -823,4 +833,154 @@ test('tendencia sin valores conserva recuadro, ejes, horas y botones compactos s
   assert.equal(e.ejecutar('opcionesNulas[0].graphic.invisible'),false)
   assert.match(e.elementos.get('tendencia-0-42-panel').innerHTML,/asistente-tendencia-acciones.*id="tendencia-0-42-detalle".*id="tendencia-0-42-consultar"/)
   e.ejecutar('TENDENCIAS_CHAT.cerrar()')
+})
+
+test('el chatbot muestra Ver tendencia para hasta 10 instrumentos aunque la pregunta no diga gráfico', async () => {
+  const enlaces = Array.from({length:10}, (_,i) => ({ instrumento_id:i+1, nombre_tag:'TAG-'+(i+1) }))
+  const tendencias = enlaces.map(e => ({ instrumento_id:e.instrumento_id, desde:'2026-12-01T12:00:00Z', hasta:'2026-12-01T13:00:00Z',
+    periodo:{ tipo:'relativo', minutos:60 } }))
+  const almacen = new Map()
+  const e = entorno(() => ok('Tendencias disponibles.', { enlaces, tendencias, depuracion:{ privado:'NO GUARDAR' } }), almacen)
+  await e.enviar('¿Cómo se ha comportado el área 3200 en la última hora?')
+  assert.equal((e.nodo('mensajes').innerHTML.match(/data-ver-tendencia=/g) ?? []).length, 10)
+  const guardado = JSON.parse(almacen.get('monitoreo.chat.v1')).turnos[0].resultado
+  assert.equal(guardado.tendencias.length, 10)
+  assert.doesNotMatch(JSON.stringify(guardado), /NO GUARDAR|depuracion/)
+  const restaurado = entorno(() => ok(), almacen)
+  assert.equal((restaurado.nodo('mensajes').innerHTML.match(/data-ver-tendencia=/g) ?? []).length, 10)
+})
+
+test('el chat no muestra la lista de herramientas utilizadas', async () => {
+  const e = entorno(() => ok('Hay 3 alertas activas.\n\nHerramientas utilizadas (en orden):\n1. consultar_alertas_activas'))
+  await e.enviar('¿Cuántas alertas activas hay?')
+  const html = e.nodo('mensajes').innerHTML
+  assert.match(html, /Hay 3 alertas activas/)
+  assert.doesNotMatch(html, /Herramientas utilizadas|consultar_alertas_activas/)
+})
+
+test('consultarAsistenteChat sigue disponible para volver al asistente', async () => {
+  const e = entorno(() => ({ ok: true, json: async () => ({ respuesta: 'Asistente', estado: 'respuesta', conversacion_id: ID, avisos: [] }) }))
+  const datos = await e.ejecutar("consultarAsistenteChat({ mensaje: 'Hola' })")
+  assert.equal(e.llamadas[0].url, 'http://localhost:8000/asistente/chat')
+  assert.equal(datos.conversacion_id, ID)
+})
+
+test('el Markdown del chatbot muestra títulos, negritas y enlaza cada TAG con su ficha', async () => {
+  const texto = '### Alertas activas: 2\n\n- **CNN-3100_FI_31022.PV** (ID 32545) · Señal congelada · nivel **Crítico** · activa\n  Desde el 17-12-2026 09:52 (hora de Chile) · alerta 12186\n- **CNN-3100_FI_31022B.PV** (ID 32547) · Media congelada · nivel **Preventivo** · activa'
+  const e = entorno(() => ok(texto, { enlaces: [{ instrumento_id: 32545, nombre_tag: 'CNN-3100_FI_31022.PV' }, { instrumento_id: 32547, nombre_tag: 'CNN-3100_FI_31022B.PV' }] }))
+  await e.enviar('¿Qué alertas activas tiene el FI31022?')
+  const html = e.nodo('mensajes').innerHTML
+  assert.match(html, /<h3>Alertas activas: 2<\/h3>/)
+  assert.match(html, /<strong><a href="#app" data-instrumento="32545">CNN-3100_FI_31022.PV<\/a><\/strong>/)
+  assert.match(html, /<strong><a href="#app" data-instrumento="32547">CNN-3100_FI_31022B.PV<\/a><\/strong>/)
+  assert.match(html, /<strong>Crítico<\/strong>/)
+  assert.doesNotMatch(html, /data-ver-tendencia/)
+})
+
+test('enlaza hasta 100 instrumentos de un listado', async () => {
+  const enlaces = Array.from({ length: 120 }, (_, i) => ({ instrumento_id: i + 1, nombre_tag: 'TAG-' + (i + 1) }))
+  const e = entorno(() => ok(enlaces.map(x => `- **${x.nombre_tag}** (ID ${x.instrumento_id})`).join('\n'), { enlaces }))
+  await e.enviar('Lista los instrumentos del sistema CR_01')
+  assert.equal(JSON.parse(e.almacen.get('monitoreo.chat.v1')).turnos[0].resultado.enlaces.length, 100)
+  assert.match(e.nodo('mensajes').innerHTML, /<strong><a href="#app" data-instrumento="100">TAG-100<\/a><\/strong>/)
+  assert.doesNotMatch(e.nodo('mensajes').innerHTML, /data-instrumento="101"/)
+})
+
+test('Ver tendencia aparece solo en los instrumentos con tendencia preparada', async () => {
+  const e = entorno(() => ok('### Tendencias disponibles', { enlaces: [{ instrumento_id: 1, nombre_tag: 'TAG-1' }, { instrumento_id: 2, nombre_tag: 'TAG-2' }],
+    tendencias: [{ instrumento_id: 2, desde: '2026-12-01T12:00:00Z', hasta: '2026-12-01T13:00:00Z', periodo: { tipo: 'relativo', minutos: 60 } }] }))
+  await e.enviar('Muéstrame la tendencia de TAG')
+  const html = e.nodo('mensajes').innerHTML
+  assert.match(html, /data-tendencia-instrumento="2"/)
+  assert.doesNotMatch(html, /data-tendencia-instrumento="1"/)
+})
+
+test('las respuestas guardadas con el pie de herramientas lo ocultan al restaurar', async () => {
+  const respuesta = 'Hay 2 alertas.\n\nHerramientas utilizadas (en orden):\n1. buscar_instrumento\n2. consultar_alertas_activas\n\nPara consultar el historial, especifica su ID.'
+  const almacen = new Map([['monitoreo.chat.v1', JSON.stringify({ id: null, fecha: Date.now(), turnos: [
+    { mensaje: 'Uno', resultado: { respuesta, estado: 'respuesta', avisos: [] } },
+    { mensaje: 'Dos', resultado: { respuesta: 'Sin datos.\n\nHerramientas utilizadas: ninguna.', estado: 'respuesta', avisos: [] } }] })]])
+  const e = entorno(() => ok(), almacen)
+  const html = e.nodo('mensajes').innerHTML
+  assert.doesNotMatch(html, /Herramientas utilizadas|consultar_alertas_activas/)
+  assert.match(html, /Hay 2 alertas/)
+  assert.match(html, /especifica su ID/)
+  assert.match(html, /Sin datos/)
+})
+
+function escrituraFalsa({ reducido = false } = {}) {
+  const cuadros = []
+  const cursor = { removido: false, atributos: {}, setAttribute(k, v) { this.atributos[k] = v }, remove() { this.removido = true } }
+  const contexto = vm.createContext({
+    requestAnimationFrame: cb => { cuadros.push(cb); return cuadros.length },
+    cancelAnimationFrame: () => {},
+    matchMedia: () => ({ matches: reducido }),
+    document: { createElement: () => cursor }
+  })
+  vm.runInContext(readFileSync(join(__dirname, '../js/escritura_chat.js'), 'utf8'), contexto)
+  const elemento = (hijos = []) => {
+    const e = { nodeType: 1, childNodes: [], atributos: {}, setAttribute(k, v) { this.atributos[k] = v }, removeAttribute(k) { delete this.atributos[k] },
+      querySelectorAll() { const todos = []; const visitar = n => n.childNodes.forEach(h => { if (h.nodeType === 1) { todos.push(h); visitar(h) } }); visitar(this); return todos } }
+    hijos.forEach(h => { h.parentNode = e; e.childNodes.push(h) })
+    return e
+  }
+  const texto = valor => ({ nodeType: 3, nodeValue: valor, after(c) { cursor.tras = this } })
+  return { api: vm.runInContext("ESCRITURA_CHAT", contexto), contexto, cuadros, cursor, elemento, texto, avanzar: () => { const cb = cuadros.shift(); cb?.(); return Boolean(cb) } }
+}
+
+test('la escritura revela el texto de a poco, muestra cada bloque al empezar y deja todo al terminar', () => {
+  const f = escrituraFalsa()
+  const titulo = f.texto('Alertas activas: 2'), item = f.texto('CNN-3100_FI_31022.PV con señal congelada '.repeat(10))
+  const h3 = f.elemento([titulo]), li = f.elemento([item]), ul = f.elemento([li]), raiz = f.elemento([h3, ul])
+  let avances = 0, terminado = false
+  const animado = f.api.escribir(raiz, { alAvanzar: () => avances++, alTerminar: () => { terminado = true } })
+  assert.equal(animado, true)
+  assert.equal(titulo.nodeValue, '')
+  assert.ok('data-pendiente' in li.atributos && 'data-pendiente' in ul.atributos)
+  f.avanzar()
+  assert.ok(titulo.nodeValue.length > 0)
+  assert.equal(raiz.atributos['aria-busy'], 'true')
+  let pasos = 1
+  while (f.avanzar()) pasos++
+  assert.ok(pasos > 3, 'debe tardar varios cuadros')
+  assert.equal(titulo.nodeValue, 'Alertas activas: 2')
+  assert.equal(item.nodeValue, 'CNN-3100_FI_31022.PV con señal congelada '.repeat(10))
+  assert.ok(!('data-pendiente' in li.atributos) && !('aria-busy' in raiz.atributos))
+  assert.equal(f.cursor.removido, true)
+  assert.equal(terminado, true)
+  assert.equal(avances, pasos)
+})
+
+test('cancelar la escritura muestra la respuesta completa de inmediato', () => {
+  const f = escrituraFalsa()
+  const t = f.texto('x'.repeat(500)), raiz = f.elemento([f.elemento([t])])
+  let terminado = false
+  f.api.escribir(raiz, { alTerminar: () => { terminado = true } })
+  f.avanzar()
+  assert.ok(t.nodeValue.length < 500)
+  f.api.cancelar()
+  assert.equal(t.nodeValue, 'x'.repeat(500))
+  assert.equal(terminado, true)
+  f.avanzar()
+  assert.equal(t.nodeValue, 'x'.repeat(500))
+})
+
+test('con movimiento reducido la respuesta aparece completa sin animación', () => {
+  const f = escrituraFalsa({ reducido: true })
+  const t = f.texto('Hola'), raiz = f.elemento([t])
+  let terminado = false
+  assert.equal(f.api.escribir(raiz, { alTerminar: () => { terminado = true } }), false)
+  assert.equal(t.nodeValue, 'Hola')
+  assert.equal(f.cuadros.length, 0)
+  assert.equal(terminado, true)
+})
+
+test('el chat funciona aunque el navegador no permita animar la escritura', async () => {
+  const e = entorno(() => ok('Respuesta completa'))
+  e.ejecutar('globalThis.requestAnimationFrame = cb => 1')
+  e.nodo('panel').hidden = false
+  await e.enviar('Hola')
+  assert.match(e.nodo('mensajes').innerHTML, /Respuesta completa/)
+  e.nodo('nueva').onclick()
+  assert.match(e.nodo('mensajes').innerHTML, /Hola, soy tu asistente de monitoreo/)
 })

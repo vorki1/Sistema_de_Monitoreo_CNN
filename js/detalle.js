@@ -440,15 +440,15 @@ function obtenerDescripcionTipoAlerta(tipo) {
     .replaceAll(' ', '_')
 
   if (tipoNormalizado.includes('SENAL_CONGELADA')) {
-    return 'La señal permanece sin variaciones durante un período continuo de 1 hora.'
+    return 'La señal, que normalmente varía, dejó de moverse: en los últimos 20 minutos queda prácticamente fija en un mismo valor, aunque en la referencia histórica de 4 días sí presentaba variaciones. Si se mantiene así durante 10 ciclos (unos 100 minutos), la alerta pasa a nivel crítico.'
   }
 
   if (tipoNormalizado.includes('MEDIA_CONGELADA')) {
-    return 'La señal se encuentra actualmente estática en un valor determinado, aunque el instrumento presentaba variaciones anteriormente.'
+    return 'La señal permanece fija en un mismo valor distinto de cero, sin ninguna variación, tanto en la referencia histórica de 4 días como en los últimos 20 minutos. Es la misma situación que «Todos cero», pero aquí el valor congelado es un número distinto de cero.'
   }
 
   if (tipoNormalizado.includes('TODOS_CERO')) {
-    return 'La señal permanece en valor cero de forma continua, sin presentar variaciones ni valores que aporten información sobre el comportamiento del instrumento.'
+    return 'La señal permanece fija en valor cero, sin ninguna variación, tanto en la referencia histórica de 4 días como en los últimos 20 minutos, por lo que no aporta información sobre el comportamiento del instrumento. Es la misma situación que «Media congelada», pero aquí el valor congelado es cero.'
   }
 
   if (tipoNormalizado.includes('CAMBIO_BRUSCO')) {
@@ -460,7 +460,7 @@ function obtenerDescripcionTipoAlerta(tipo) {
   }
 
   if (tipoNormalizado.includes('RECUPERADA')) {
-    return 'La señal vuelve a presentar un comportamiento normal después de haber estado en una condición de alerta.'
+    return 'La señal vuelve a presentar variaciones después de haber estado fija (en cero o en un valor constante) durante la referencia histórica. Es un aviso informativo de recuperación.'
   }
 
   return 'No existe una descripción disponible para este tipo de alerta.'

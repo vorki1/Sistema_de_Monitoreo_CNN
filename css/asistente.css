@@ -85,6 +85,8 @@
   overflow-wrap: anywhere;
 }
 
+.asistente-contexto-etiqueta { opacity: .75; }
+
 .asistente-acciones {
   display: flex;
   flex-wrap: wrap;
@@ -290,8 +292,20 @@
   .asistente-mensajes { min-height: 0; }
   .asistente-formulario textarea { max-height: 6rem; }
 }
+/* Efecto de escritura: el texto aparece de a poco y el resto de la respuesta entra al terminar. */
+.asistente-respuesta [data-pendiente] { display: none; }
+.asistente-mensaje[data-escribiendo] > :not(strong):not(.asistente-respuesta) { display: none; }
+.asistente-cursor {
+  display: inline-block; width: .45em; height: 1.05em; margin-left: 2px; vertical-align: text-bottom;
+  background: currentColor; opacity: .55; animation: asistente-parpadeo 1s steps(1) infinite;
+}
+.asistente-aparecer > :not(strong):not(.asistente-respuesta) { animation: asistente-aparecer .35s ease-out; }
+@keyframes asistente-parpadeo { 50% { opacity: 0; } }
+@keyframes asistente-aparecer { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+
 @media (prefers-reduced-motion: reduce) {
   .asistente-spinner, .asistente-espera-mensajes > span, .asistente-notificacion { animation: none; }
+  .asistente-cursor, .asistente-aparecer > * { animation: none; }
   .asistente-espera-mensajes > span:first-child { opacity: 1; }
 }
 

@@ -13,6 +13,10 @@ const ASISTENTE = (() => {
   let temporizadorAviso = null
   const movil = globalThis.matchMedia?.('(max-width: 600px)')
   const chat = { id: null, turnos: [], pendiente: false }
+  // Respuesta recién llegada que se mostrará con efecto de escritura, y bienvenida aún no escrita.
+  let porEscribir = null
+  let bienvenidaPendiente = true
+  const PIE_HERRAMIENTAS = /\n+Herramientas utilizadas(?:: ninguna\.| \(en orden\):(?:\n+\d+\. [a-z_]+)+)/
 
   function resultadoVisible(resultado, migrar = false) {
     if (typeof resultado?.respuesta !== 'string' || !resultado.respuesta.trim() ||
@@ -21,7 +25,9 @@ const ASISTENTE = (() => {
       : migrar && Array.isArray(resultado.referencias?.seleccion)
         ? resultado.referencias.seleccion.map(fila => ({ instrumento_id: fila?.identificador, nombre_tag: fila?.nombre_tag })) : []
     const vistos = new Set()
-    const publico = { respuesta: resultado.respuesta, estado: resultado.estado,
+    // Respuestas guardadas antes de ocultar el pie: se quita la lista de herramientas utilizadas.
+    const respuesta = resultado.respuesta.replace(PIE_HERRAMIENTAS, '').trimEnd() || resultado.respuesta
+    const publico = { respuesta, estado: resultado.estado,
       avisos: [...new Set((Array.isArray(resultado.avisos) ? resultado.avisos : [])
         .filter(aviso => typeof aviso === 'string' && aviso.trim()).map(aviso => aviso.trim()))],
       enlaces: enlaces.filter(enlace => {
@@ -29,13 +35,13 @@ const ASISTENTE = (() => {
         if (!Number.isSafeInteger(id) || id <= 0 || vistos.has(id)) return false
         vistos.add(id)
         return true
-      }).slice(0, 50).map(enlace => {
+      }).slice(0, 100).map(enlace => {
         const tag = typeof enlace.nombre_tag === 'string' ? enlace.nombre_tag.trim().slice(0, 255) : ''
         if (tag) tags.set(enlace.instrumento_id, tag)
         return { instrumento_id: enlace.instrumento_id, ...(tag && { nombre_tag: tag }) }
       }) }
     const observaciones = proyectarObservacionesAsistente(resultado.observaciones, publico.enlaces)
-    const tendencias = proyectarTendenciasAsistente(resultado.tendencias, publico.enlaces)
+    const tendencias = proyectarTendenciasAsistente(resultado.tendencias, publico.enlaces, 10)
     return { ...publico, ...(observaciones.length && { observaciones }), ...(tendencias.length && { tendencias }) }
   }
 
@@ -79,8 +85,10 @@ const ASISTENTE = (() => {
   }
 
   function pintarContexto() {
-    nodos.instrumento.textContent = idFicha === null ? 'Una conversación para todo el monitoreo'
-      : `${tags.get(idFicha) || 'Instrumento seleccionado'} · Misma conversación`
+    const tag = idFicha === null ? '' : tags.get(idFicha)
+    nodos.instrumento.innerHTML = idFicha === null ? 'Consulta instrumentos, alertas, mediciones y tendencias de la planta'
+      : tag ? `<span class="asistente-contexto-etiqueta">Instrumento:</span> <strong>${textoHTML(tag)}</strong>`
+        : 'Instrumento seleccionado'
     nodos.sugerencia.hidden = idFicha === null
     pintarMensajes()
   }
@@ -98,20 +106,48 @@ const ASISTENTE = (() => {
     ).join('')}</ul></section>`
   }
 
+  function seguirAbajo() {
+    nodos.mensajes.scrollTop = nodos.mensajes.scrollHeight
+  }
+
+  function animarPendiente() {
+    if (nodos.panel.hidden || typeof ESCRITURA_CHAT === 'undefined') return
+    let mensaje = null
+    if (porEscribir && chat.turnos.at(-1) === porEscribir) {
+      porEscribir = null
+      mensaje = nodos.mensajes.querySelector?.('article:last-of-type div.asistente-mensaje')
+    } else if (bienvenidaPendiente && !chat.turnos.length) {
+      bienvenidaPendiente = false
+      mensaje = nodos.mensajes.querySelector?.('.asistente-bienvenida')
+    }
+    const respuesta = mensaje?.querySelector?.('.asistente-respuesta')
+    if (!respuesta) return
+    mensaje.setAttribute('data-escribiendo', '')
+    ESCRITURA_CHAT.escribir(respuesta, { alAvanzar: seguirAbajo, alTerminar: () => {
+      mensaje.removeAttribute('data-escribiendo')
+      mensaje.classList?.add('asistente-aparecer')
+    } })
+  }
+
   function pintarMensajes() {
+    if (typeof ESCRITURA_CHAT !== 'undefined') ESCRITURA_CHAT.cancelar()
     if (typeof TENDENCIAS_CHAT !== 'undefined') TENDENCIAS_CHAT.cerrar()
     nodos.enviar.disabled = chat.pendiente
     nodos.evaluar.disabled = chat.pendiente
     nodos.nueva.disabled = chat.pendiente
     nodos.mensajes.setAttribute('aria-busy', String(chat.pendiente))
-    nodos.mensajes.innerHTML = chat.turnos.map((turno, indice) => `<article>
+    nodos.mensajes.innerHTML = chat.turnos.map((turno, indice) => {
+      // Los instrumentos ya enlazados dentro del texto no se repiten en «Ver instrumentos».
+      const respuesta = turno.resultado ? formatearRespuestaAsistente(turno.resultado.respuesta, turno.resultado.enlaces) : ''
+      const sinEnlace = (turno.resultado?.enlaces ?? []).filter(e => !respuesta.includes(`data-instrumento="${e.instrumento_id}"`))
+      return `<article>
       <p class="asistente-mensaje asistente-usuario"><strong>Tú</strong><br>${textoHTML(turno.mensaje)}</p>
       <div class="asistente-mensaje"><strong>Asistente</strong>
-      ${turno.resultado ? `<div class="asistente-respuesta">${formatearRespuestaAsistente(turno.resultado.respuesta, turno.resultado.enlaces)}</div>
+      ${turno.resultado ? `<div class="asistente-respuesta">${respuesta}</div>
         ${turno.resultado.estado === 'limite_alcanzado' ? '<p class="asistente-aviso">La consulta no se completó.</p>' : ''}
-        ${pintarEnlaces(turno.resultado.enlaces)}
+        ${pintarEnlaces(sinEnlace)}
         ${pintarObservaciones(turno.resultado.observaciones)}
-        ${typeof TENDENCIAS_CHAT !== 'undefined' ? TENDENCIAS_CHAT.html(turno.resultado.enlaces, indice, turno.mensaje) : ''}
+        ${typeof TENDENCIAS_CHAT !== 'undefined' ? TENDENCIAS_CHAT.html(turno.resultado.enlaces, indice, turno.mensaje, turno.resultado.tendencias) : ''}
         ${(turno.resultado.avisos ?? []).length ? `<details><summary>Ten en cuenta</summary><ul>${turno.resultado.avisos.map(aviso => `<li>${textoHTML(aviso)}</li>`).join('')}</ul></details>` : ''}`
         : turno.error ? `<p role="alert">${textoHTML(turno.error)}</p><button class="btn-accion" type="button" data-reintentar="${indice}" ${chat.pendiente ? 'disabled' : ''}>Reintentar</button>`
           : `<div class="asistente-espera" role="status">
@@ -123,8 +159,10 @@ const ASISTENTE = (() => {
                 <span>Gracias por esperar. Sigo trabajando…</span>
               </span>
             </div>`}
-      </div></article>`).join('') || `<div class="asistente-mensaje asistente-bienvenida"><strong>Asistente</strong><p class="asistente-respuesta">Hola, soy tu asistente de monitoreo. Puedo ayudarte a revisar instrumentos, alertas y el comportamiento de sus señales. ¿Qué te gustaría consultar?</p></div>`
+      </div></article>`
+    }).join('') || `<div class="asistente-mensaje asistente-bienvenida"><strong>Asistente</strong><p class="asistente-respuesta">Hola, soy tu asistente de monitoreo. Puedo ayudarte a buscar instrumentos y revisar sus alertas, mediciones y tendencias. Cuando preguntes por un instrumento, menciona su TAG CNN o su ID de Metris. ¿Qué te gustaría consultar?</p></div>`
     nodos.mensajes.scrollTop = nodos.mensajes.scrollHeight
+    animarPendiente()
   }
 
   async function enviar(turno) {
@@ -133,20 +171,19 @@ const ASISTENTE = (() => {
     turno.error = null
     pintarMensajes()
     try {
-      const datos = await consultarAsistenteChat({ mensaje: turno.mensaje,
-        ...(chat.id && { conversacion_id: chat.id }),
-        ...(turno.contexto !== undefined && { contexto: turno.contexto }) })
-      chat.id = datos.conversacion_id
+      // El panel usa el chatbot del backend; consultarAsistenteChat queda disponible para volver atrás.
+      const datos = await consultarChatbot(turno.mensaje)
+      chat.id = null
       // Conservar solo lo necesario para mostrar el chat; no guardar series ni resultados voluminosos.
       turno.resultado = resultadoVisible(datos)
       ultimaRevisionEnviada = turno.revision
       pintarContexto()
     } catch (error) {
-      if (TOKEN.test(error.conversacionId ?? '')) chat.id = error.conversacionId
       turno.error = error.message
     } finally {
       chat.pendiente = false
       guardar()
+      if (turno.resultado && !turno.error) porEscribir = turno
       pintarMensajes()
       if (nodos.panel.hidden) notificarRespuesta(Boolean(turno.error))
     }
@@ -262,7 +299,7 @@ const ASISTENTE = (() => {
       descartarAviso()
     } else if (sinLeer) nodos.abrir.setAttribute('aria-label', 'Abrir chat: 1 mensaje nuevo')
     sincronizarMovil()
-    if (abierto) ajustarAlViewport()
+    if (abierto) { ajustarAlViewport(); animarPendiente() }
     else terminarArrastre()
     if (abierto) nodos.texto.focus()
     else nodos.abrir.focus()
@@ -319,13 +356,15 @@ const ASISTENTE = (() => {
       }
     }
     nodos.evaluar.onclick = () => {
-      if (idFicha !== null) return preguntar(`Evalúa las alertas registradas de ${tags.get(idFicha) || 'este instrumento'}. Resume su estado actual y explica las condiciones detectadas, indicando la actualización de los datos y sus limitaciones.`)
+      if (idFicha !== null) return preguntar(`¿Cómo han sido las alertas del instrumento ${tags.get(idFicha) || idFicha}?`)
     }
     nodos.nueva.onclick = () => {
       if (chat.pendiente) return
       if (typeof TENDENCIAS_CHAT !== 'undefined') TENDENCIAS_CHAT.cerrar()
       chat.id = null
       chat.turnos = []
+      porEscribir = null
+      bienvenidaPendiente = true
       ultimaRevisionEnviada = -1
       guardar()
       pintarMensajes()

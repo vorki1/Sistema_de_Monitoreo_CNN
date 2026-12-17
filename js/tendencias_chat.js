@@ -31,9 +31,12 @@ const TENDENCIAS_CHAT = (() => {
     if (new RegExp('\\b(?:sin|no(?: quiero| necesito| muestres| incluyas| pongas| me des)?)\\s+(?:(?:un|una|el|la|los|las|ningun|ninguna)\\s+)?'+termino+'\\b').test(texto)) return false
     return new RegExp('\\b'+termino+'\\b').test(texto)
   }
-  function html(enlaces, indice, mensaje) {
-    if (!solicitada(mensaje) || !Array.isArray(enlaces)) return ''
-    return enlaces.map(e => {
+  // Los botones aparecen si la pregunta pide un gráfico o si el chatbot preparó tendencias para la respuesta.
+  // Con tendencias preparadas, solo esos instrumentos llevan botón; el resto de los enlaces solo abre la ficha.
+  function html(enlaces, indice, mensaje, tendencias) {
+    const conTendencia = Array.isArray(tendencias) && tendencias.length ? new Set(tendencias.map(t => t.instrumento_id)) : null
+    if (!Array.isArray(enlaces) || !(conTendencia || solicitada(mensaje))) return ''
+    return enlaces.filter(e => !conTendencia || conTendencia.has(e.instrumento_id)).map(e => {
       const clave = `${indice}-${e.instrumento_id}`
       return `<div class="asistente-tendencia"><div class="asistente-tendencia-cabecera"><strong>${textoHTML(e.nombre_tag || 'Sin TAG disponible')}</strong><button type="button" class="btn-accion" id="tendencia-${clave}-boton" data-ver-tendencia="${indice}" data-tendencia-instrumento="${e.instrumento_id}" aria-label="Ver tendencia de ${textoHTML(e.nombre_tag || 'instrumento')}" aria-expanded="false" aria-controls="tendencia-${clave}-panel">Ver tendencia</button></div><section id="tendencia-${clave}-panel" aria-label="Tendencia del instrumento" hidden></section></div>`
     }).join('')
@@ -133,7 +136,7 @@ const TENDENCIAS_CHAT = (() => {
     }
     const vigente = () => visible(a) && a.controller === controller && !controller.signal.aborted
     try {
-      const datos = await cargarTendenciaAsistente(a.id, a.periodo, {signal:controller.signal})
+      const datos = await cargarTendenciaChatbot(a.id, a.periodo, {signal:controller.signal})
       if (!vigente()) return
       a.datos = datos
       pintar(a)

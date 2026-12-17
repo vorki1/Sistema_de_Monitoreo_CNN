@@ -1,7 +1,7 @@
 // HTML/URLs del modelo no se ejecutan; solo IDs y TAG del contrato público enlazan.
 function crearEnlacesTagsAsistente(enlaces) {
   const mapa = new Map(), ambiguos = new Set()
-  for (const enlace of (Array.isArray(enlaces) ? enlaces : []).slice(0, 50)) {
+  for (const enlace of (Array.isArray(enlaces) ? enlaces : []).slice(0, 100)) {
     if (!Number.isSafeInteger(enlace?.instrumento_id) || enlace.instrumento_id <= 0 ||
         enlace.instrumento_id > 2147483647 || typeof enlace.nombre_tag !== 'string' || !enlace.nombre_tag.trim()) continue
     const tag = textoHTML(enlace.nombre_tag.trim())

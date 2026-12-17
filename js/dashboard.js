@@ -398,8 +398,11 @@ function renderTiposAlertaInfo() {
           </strong>
 
           <span>
-            La señal permanece sin variaciones durante un período continuo de
-            <strong>1 hora</strong>.
+            La señal, que normalmente varía, dejó de moverse: en los últimos 20
+            minutos queda prácticamente fija en un mismo valor, aunque en la
+            referencia histórica de 4 días sí presentaba variaciones. Si se
+            mantiene así durante 10 ciclos (unos 100 minutos), la alerta pasa a
+            nivel crítico.
           </span>
 
         </div>
@@ -411,8 +414,10 @@ function renderTiposAlertaInfo() {
           </strong>
 
           <span>
-            La señal se encuentra actualmente estática en un valor determinado,
-            aunque el instrumento presentaba variaciones anteriormente.
+            La señal permanece fija en un mismo valor distinto de cero, sin
+            ninguna variación, tanto en la referencia histórica de 4 días como en
+            los últimos 20 minutos. Es la misma situación que «Todos cero», pero
+            aquí el valor congelado es un número distinto de cero.
           </span>
 
         </div>
@@ -424,9 +429,11 @@ function renderTiposAlertaInfo() {
           </strong>
 
           <span>
-            La señal permanece en valor cero de forma continua, sin presentar
-            variaciones ni valores que aporten información sobre el
-            comportamiento del instrumento.
+            La señal permanece fija en valor cero, sin ninguna variación, tanto en
+            la referencia histórica de 4 días como en los últimos 20 minutos, por
+            lo que no aporta información sobre el comportamiento del instrumento.
+            Es la misma situación que «Media congelada», pero aquí el valor
+            congelado es cero.
           </span>
 
         </div>
@@ -464,8 +471,9 @@ function renderTiposAlertaInfo() {
           </strong>
 
           <span>
-            La señal vuelve a presentar un comportamiento normal después de
-            haber estado en una condición de alerta.
+            La señal vuelve a presentar variaciones después de haber estado fija
+            (en cero o en un valor constante) durante la referencia histórica. Es
+            un aviso informativo de recuperación.
           </span>
 
         </div>
